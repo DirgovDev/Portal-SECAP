@@ -29,9 +29,9 @@ body.carregado .ident { display: none; }
 .btn { display: inline-flex; align-items: center; min-height: var(--gyn-target-min); padding: 0 20px; border-radius: 999px; border: 2px solid var(--gyn-navy); color: var(--gyn-navy); background: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
 .btn:hover { text-decoration: underline; }
 .btn.primario { background: var(--gyn-navy); border-color: var(--gyn-navy); color: #fff; }
-.btn:focus-visible, iframe:focus-visible, main:focus-visible { outline: 3px solid var(--gyn-navy); outline-offset: 3px; }
+.btn:focus-visible, #quadro:focus-visible, main:focus-visible { outline: 3px solid var(--gyn-navy); outline-offset: 3px; }
 main { flex: 1; position: relative; display: flex; }
-iframe { flex: 1; width: 100%; border: 0; min-height: 100vh; background: #fff; }
+#quadro { flex: 1; width: 100%; border: 0; min-height: 100vh; background: #fff; }
 .carga { position: fixed; inset: 0; z-index: 5; display: grid; place-content: center; justify-items: center; gap: 18px; background: var(--gyn-navy); color: #fff; text-align: center; padding: 24px; transition: opacity .45s ease; }
 .carga::before { content: ""; position: absolute; inset: 0 0 auto; height: 8px; background: linear-gradient(90deg, var(--gyn-yellow) 0 25%, var(--gyn-orange) 25% 50%, var(--gyn-green) 50% 75%, #fff 75% 100%); }
 .carga.saindo { opacity: 0; pointer-events: none; }
