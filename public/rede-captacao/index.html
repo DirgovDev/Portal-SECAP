@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- Endereço da implantação do Apps Script (termina em /exec). Troque aqui ao reimplantar. -->
+  <meta name="rc-endereco-exec" content="https://script.google.com/macros/s/AKfycbx-3tSakfI9XE6WhyDsNO6cCtrI7Bidmetf7FPIvSi-R54OHOWupwF0GT_lOzOBRi3LNA/exec">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; frame-src https://script.google.com https://*.googleusercontent.com; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <title>Monitoramento da Rede de Captação · SECAP · Prefeitura de Goiânia</title>
+  <link rel="stylesheet" href="entrada.css">
+</head>
+<body>
+  <a class="pular" href="#sistema">Pular para o sistema</a>
+  <header class="ident">
+    <div class="faixa" aria-hidden="true"></div>
+    <div class="ident-interno">
+      <span class="area-marca"><picture><source media="(max-width: 425px)" srcset="assets/logo/logo-prefeitura-goiania-vertical-colorida.png" width="565" height="462"><img class="logo" src="assets/logo/logo-prefeitura-goiania-colorida.png" width="800" height="268" alt="Prefeitura de Goiânia — Gestão que resolve"></picture></span>
+      <div class="nome"><strong>Monitoramento da Rede de Captação</strong><small>Prefeitura de Goiânia · SECAP</small></div>
+      <a class="btn" id="abrir-nova" href="#" target="_blank" rel="noopener">Abrir em nova aba</a>
+    </div>
+  </header>
+  <main id="sistema" tabindex="-1">
+    <div class="carga" id="carga" role="status" aria-live="polite">
+      <span class="area-marca"><picture><source media="(max-width: 425px)" srcset="assets/logo/logo-prefeitura-goiania-vertical-negativa.png" width="565" height="462"><img class="logo" src="assets/logo/logo-prefeitura-goiania-negativa.png" width="800" height="268" alt="Prefeitura de Goiânia — Gestão que resolve"></picture></span>
+      <div class="anel" aria-hidden="true"></div>
+      <p id="carga-texto">Carregando o sistema…</p>
+      <div class="barra" aria-hidden="true"><i id="carga-barra"></i></div>
+    </div>
+    <div class="falha" id="falha" hidden role="alert">
+      <h1>Não foi possível carregar o sistema</h1>
+      <p class="aviso">O servidor demorou a responder ou o endereço está indisponível. Verifique a conexão e tente novamente, ou abra o sistema em uma nova aba.</p>
+      <p><button type="button" class="btn primario" id="tentar">Tentar novamente</button> <a class="btn" id="abrir-nova-2" href="#" target="_blank" rel="noopener">Abrir em nova aba</a></p>
+    </div>
+    <iframe id="quadro" title="Sistema de Monitoramento da Rede de Captação" allow="clipboard-write; downloads" referrerpolicy="strict-origin-when-cross-origin"></iframe>
+  </main>
+  <noscript><p class="semjs">Este sistema precisa de JavaScript habilitado no navegador.</p></noscript>
+  <script src="entrada.js"></script>
+</body>
+</html>
