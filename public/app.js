@@ -282,6 +282,7 @@ const navs = [
   ['bi', 'BI/Painéis', 'chart'],
   ['calendar', 'Calendário', 'calendar'],
   ['terms', 'Termos de compromisso', 'file'],
+  ['captacao', 'Rede de Captação', 'link'],
   ['profile', 'Meu perfil', 'user'],
   ['notes', 'Minhas anotações', 'note'],
   ['solicitacoes', 'Solicitações', 'link'],
@@ -290,23 +291,42 @@ const navs = [
 ];
 // Itens do grupo "GESTÃO E ACOMPANHAMENTO"; os demais ficam em "ÁREA PESSOAL".
 // (Definido por chave, não por posição, para não quebrar quando a ordem do menu muda.)
-const managementNavs = ['dashboard', 'projects', 'kanban', 'bi', 'calendar', 'terms'];
+// "Rede de Captação" abre o sistema próprio (com login e perfis próprios) e por isso fica visível a todos.
+const managementNavs = ['dashboard', 'projects', 'kanban', 'bi', 'calendar', 'terms', 'captacao'];
 
-// Link externo das Solicitações (Apps Script). Configurado em public/supabase-config.js.
-function solicitacoesUrl() {
-  const raw = String((window.SECAP_LINKS || {}).solicitacoes || '').trim();
+// Links externos do portal (Solicitações e Rede de Captação). Configurados em public/supabase-config.js.
+// Aceita https absoluto ou caminho do próprio portal (ex.: '/rede-captacao/'); qualquer outro protocolo é recusado.
+const externalLinks = {
+  solicitacoes: { label: 'Solicitações', handler: 'openSolicitacoes()' },
+  captacao: { label: 'Rede de Captação', handler: 'openCaptacao()' },
+};
+function externalUrl(key) {
+  const raw = String((window.SECAP_LINKS || {})[key] || '').trim();
+  if (!raw) return '';
   try {
-    const url = new URL(raw);
-    return url.protocol === 'https:' ? url.href : '';
+    const url = new URL(raw, location.href);
+    if (url.protocol === 'https:') return url.href;
+    if (url.origin === location.origin && /^https?:$/.test(url.protocol)) return url.href;
+    return '';
   } catch {
     return '';
   }
 }
-
-function openSolicitacoes() {
-  const url = solicitacoesUrl();
-  if (!url) return notify('O link das Solicitações ainda não foi configurado.');
+function openExternal(key) {
+  const url = externalUrl(key);
+  const label = (externalLinks[key] || {}).label;
+  if (!url) return notify(label ? `O link de ${label} ainda não foi configurado.` : 'Link não configurado.');
   window.open(url, '_blank', 'noopener,noreferrer');
+}
+function solicitacoesUrl() {
+  return externalUrl('solicitacoes');
+}
+function openSolicitacoes() {
+  openExternal('solicitacoes');
+}
+// Sistema de Monitoramento da Rede de Captação (Apps Script), aberto pela página /rede-captacao/.
+function openCaptacao() {
+  openExternal('captacao');
 }
 
 function go(t, id = '') {
@@ -522,7 +542,7 @@ function render() {
   }
   const u = me(),
     allowed = (n) =>
-      ['profile', 'notes', 'solicitacoes'].includes(n) ||
+      ['profile', 'notes', 'solicitacoes', 'captacao'].includes(n) ||
       (['admin', 'history', 'weekly'].includes(n)
         ? isSysAdmin()
         : u.role === 'Administrador' || u.tabs.includes(n));
@@ -601,7 +621,7 @@ function nav([id, n, i]) {
     )}</b></button>${open ? projectsSubmenu() : ''}</div>`;
   }
   return `<button class="nav ${tab === id ? 'active' : ''}" onclick="${
-    id === 'solicitacoes' ? 'openSolicitacoes()' : `go('${id}')`
+    externalLinks[id] ? externalLinks[id].handler : `go('${id}')`
   }">${icon(i)}<span>${n}</span>${
     id === 'admin' && accessPending() ? `<em>${accessPending()}</em>` : ''
   }</button>`;
@@ -4018,7 +4038,7 @@ function editUser(id = '') {
       .join('')}<label style="margin-top:20px"><input name="edit" type="checkbox" ${
       u?.edit ? 'checked' : ''
     }> Permitir edição nos projetos liberados</label><label style="margin-top:22px">Abas liberadas</label><p class="subtitle">Meu perfil e Minhas anotações ficam disponíveis para todos.</p><div class="twocol" style="margin-top:12px">${navs
-      .filter((n) => !['profile', 'notes', 'admin'].includes(n[0]))
+      .filter((n) => !['profile', 'notes', 'admin', 'captacao'].includes(n[0]))
       .map(
         ([id, n]) =>
           `<label style="font-weight:400"><input name="tabs" type="checkbox" value="${id}" ${

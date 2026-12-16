@@ -21,4 +21,7 @@
    Cole abaixo o link do Apps Script (implantação "App da Web", termina em /exec). Precisa ser https. */
 window.SECAP_LINKS = {
   solicitacoes: 'https://dirgovdev.github.io/secap-modernizacao/',
+  // Sistema de Monitoramento da Rede de Captação: página deste portal que carrega o Apps Script.
+  // O endereço /exec fica na meta "rc-endereco-exec" de public/rede-captacao/index.html.
+  captacao: '/rede-captacao/',
 };
