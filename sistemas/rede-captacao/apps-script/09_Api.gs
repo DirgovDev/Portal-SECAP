@@ -13,6 +13,7 @@ var ROTAS_ = {
       usuario: { email: ctx.email, nome: ctx.nome, perfil: ctx.perfil, admin: ctx.admin, modulos: ctx.modulos, orgaos: ctx.orgaos,
         temSenha: !!credencialDe_(ctx.email), via: ctx.via },
       trocarSenha: ctx.trocarSenha,
+      pendentes: ctx.admin ? contarPendentes_() : 0,
       modulos: MODULOS, app: { nome: APP.NOME, versao: APP.VERSAO }
     };
   },
@@ -30,6 +31,7 @@ var ROTAS_ = {
   alterarSituacao: acaoAlterarSituacao_,
   definirPerfil: acaoDefinirPerfil_,
   enviarCodigoAcesso: acaoEnviarCodigoAcesso_,
+  contarPendentes: function (ctx) { exigirAdmin_(ctx); return { pendentes: contarPendentes_() }; },
   alterarAcessoPermitido: acaoAlterarAcessoPermitido_,
   listarAuditoria: acaoListarAuditoria_,
   reverter: acaoReverter_,

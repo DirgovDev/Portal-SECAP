@@ -1,6 +1,6 @@
 <script>
 /**
- * Sistema de Monitoramento da Rede de Captação · Scripts.html · v2.3.0
+ * Sistema de Monitoramento da Rede de Captação · Scripts.html · v2.4.0
  * Interface (HTML/CSS/JS puro). Toda regra de negócio fica no servidor (arquivos .gs);
  * a interface só exibe dados e envia pedidos por chamar(acao, dados).
  *  - No Apps Script: google.script.run.api(token, acao, dados).
@@ -723,8 +723,12 @@
       if (d.trocarSenha) { renderEntrada(null, 'trocar'); return; }
       Estado.modulos = d.modulos;
       Estado.app = d.app;
+      Estado.pendentes = d.pendentes || 0;
       Carga.etapa('Montando as telas…', 70);
       renderShell();
+      if (aposLogin && Estado.usuario.admin && Estado.pendentes) {
+        aviso(Estado.pendentes + (Estado.pendentes === 1 ? ' solicitação de acesso pendente' : ' solicitações de acesso pendentes') + ' em "Usuários e perfis".', 'sucesso');
+      }
       Carga.concluir();
     }).catch((r) => { Carga.esconder(); if (r.codigo !== 'sessao') renderEntrada(r.erro); });
   }
@@ -756,11 +760,14 @@
           h('button', { type: 'button', class: 'btn-icone', text: 'Sair', onclick: sair })))));
     if (window.MODO_PROTOTIPO) app.appendChild(h('div', { class: 'faixa-offline', text: 'Versão offline · os dados ficam somente neste navegador.' }));
     const nav = h('nav', { class: 'nav', 'aria-label': 'Navegação principal' }, h('div', { class: 'container' }, h('ul', { id: 'nav-itens' },
-      ROTAS.filter(rotaVisivel).map((r) => h('li', null, h('a', { href: '#' + r.id, 'data-rota': r.id }, r.texto, r.restrito ? h('span', { class: 'restrito', text: 'admin' }) : null)))),
+      ROTAS.filter(rotaVisivel).map((r) => h('li', null, h('a', { href: '#' + r.id, 'data-rota': r.id }, r.texto,
+        r.id === 'usuarios' ? h('span', { class: 'contador', id: 'contador-pendentes', hidden: true }) : null,
+        r.restrito ? h('span', { class: 'restrito', text: 'admin' }) : null)))),
     // identificação compacta, sempre visível com a barra fixa: sistema, usuário e perfil
     h('div', { class: 'ident', title: u.nome }, h('span', { class: 'sr', text: 'Usuário: ' + u.nome + '. Perfil: ' }),
       h('span', { class: 'chip-perfil', text: ROTULO_PERFIL[u.perfil] || u.perfil }))));
     app.appendChild(nav);
+    atualizarContadorPendentes(Estado.pendentes);
     const marcarFixa = () => { const fixa = nav.getBoundingClientRect().top <= 0 && window.pageYOffset > 0; nav.classList.toggle('fixa', fixa); };
     window.addEventListener('scroll', marcarFixa, { passive: true });
     app.appendChild(h('main', { id: 'conteudo', tabindex: '-1' }, h('div', { class: 'container', id: 'pagina' })));
@@ -1858,6 +1865,32 @@
   /* =========================================================================
    *  Usuários e perfis (somente administradores)
    * ====================================================================== */
+  /** Número de solicitações de acesso pendentes: selo no menu "Usuários e perfis" (só administradores). */
+  function atualizarContadorPendentes(n) {
+    Estado.pendentes = n || 0;
+    const c = $('contador-pendentes');
+    if (!c) return;
+    c.hidden = !Estado.pendentes;
+    c.textContent = String(Estado.pendentes);
+    c.setAttribute('aria-label', Estado.pendentes + (Estado.pendentes === 1 ? ' solicitação pendente' : ' solicitações pendentes'));
+    c.title = c.getAttribute('aria-label');
+  }
+  /** Alerta da seção Usuários e perfis: quantas solicitações aguardam análise, quem são e atalho para filtrá-las. */
+  function alertaPendentes(d, aoFiltrar) {
+    atualizarContadorPendentes(d.pendentes);
+    const pend = d.usuarios.filter((u) => u.situacao === 'Pendente');
+    if (!pend.length) return null;
+    const n = pend.length;
+    const filtrado = Estado.filtros.usuarios.situacao === 'Pendente';
+    return h('div', { class: 'alerta atencao alerta-pendentes', role: 'status', id: 'alerta-pendentes' },
+      h('span', { class: 'numero', 'aria-hidden': 'true', text: String(n) }),
+      h('div', null,
+        h('strong', { text: n === 1 ? '1 solicitação de acesso aguardando análise' : n + ' solicitações de acesso aguardando análise' }),
+        h('p', { text: pend.slice(0, 5).map((u) => u.nome + ' (' + u.email + ')').join('; ') + (n > 5 ? '; e mais ' + (n - 5) + '.' : '.') + ' Antes de liberar, ajuste o perfil, os módulos e os órgãos em "Perfil e módulos". Os administradores recebem um e-mail a cada nova solicitação.' }),
+        aoFiltrar ? h('button', { type: 'button', class: 'btn pequeno', text: filtrado ? 'Mostrar todos os usuários' : 'Ver só as pendentes',
+          onclick: () => aoFiltrar(filtrado ? '' : 'Pendente') }) : h('a', { class: 'btn pequeno', href: '#usuarios', text: 'Ir para a lista de usuários' })));
+  }
+
   function telaUsuarios(pg, args) {
     const aba = args[0] === 'acesso' ? 'acesso' : 'lista';
     adicionar(pg, [cabecalho('Usuários e perfis', 'Perfis Administrador, Editor (módulos e órgãos autorizados) e Consulta. Situação do acesso: Ativo, Pendente ou Recusado (inativo).'),
@@ -1874,6 +1907,8 @@
 
   function desenharAcesso(area, d) {
     limparEl(area);
+    const alerta = alertaPendentes(d, null);
+    if (alerta) area.appendChild(alerta);
     const acesso = areaTexto(d.acessoPermitido.join('\n'), 5000, { linhas: 5 });
     const salvar = h('button', { type: 'button', class: 'btn primario', text: 'Salvar lista' });
     salvar.addEventListener('click', () => ocupado(salvar, chamar('alterarAcessoPermitido', { lista: acesso.value })).then((nd) => { aviso('Lista de acesso permitido atualizada.', 'sucesso'); desenharAcesso(area, nd); }).catch(falhou));
@@ -1887,9 +1922,8 @@
     limparEl(area);
     const f = Estado.filtros.usuarios;
     const atualizar = (nd) => { aviso('Alteração registrada.', 'sucesso'); desenharUsuarios(area, nd); };
-    const pend = d.usuarios.filter((u) => u.situacao === 'Pendente');
-    if (pend.length) area.appendChild(h('div', { class: 'alerta atencao', role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '!' }),
-      h('div', null, h('strong', { text: pend.length + ' pedido(s) de acesso aguardando análise.' }), pend.map((u) => u.nome + ' (' + u.email + ')').join('; ') + '. Antes de liberar, ajuste o perfil e os módulos em "Perfil e módulos", se necessário.')));
+    const alerta = alertaPendentes(d, (situacao) => { f.situacao = situacao; Estado.paginas.usuarios = null; desenharUsuarios(area, d); });
+    if (alerta) area.appendChild(alerta);
     const busca = h('input', { type: 'search', value: f.texto || '', placeholder: 'Nome ou e-mail' });
     const sit = selecao(['Ativo', 'Pendente', 'Recusado'], f.situacao, { vazio: 'Todas as situações' });
     const per = selecao(['Administrador', 'Editor', 'Consulta'], f.perfil, { vazio: 'Todos os perfis' });
@@ -2115,7 +2149,7 @@
       else renderEntrada(d.mensagem, 'entrar', null, 'sucesso');
     }).catch((r) => renderEntrada(r.erro));
   }
-  window.RedeCaptacaoUI = { versao: '2.3.0' };
+  window.RedeCaptacaoUI = { versao: '2.4.0' };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 </script>

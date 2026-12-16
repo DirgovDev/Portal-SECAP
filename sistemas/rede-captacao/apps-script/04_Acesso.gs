@@ -333,6 +333,7 @@ function contaCadastrar_(dados) {
       acao: 'USUARIO_CADASTRO', entidade: 'Usuário', entidadeId: email,
       descricao: 'Conta criada pelo próprio usuário — situação inicial: ' + sit, anterior: null, novo: { situacao: sit }
     });
+    if (sit === SITUACAO.PENDENTE) notificarAdminsSolicitacao_({ email: email, nome: nome, matricula: limpar_(dados.matricula), lotacao: limpar_(dados.lotacao) }, 'e-mail e senha');
     return { situacao: sit, mensagem: sit === SITUACAO.ATIVO
       ? 'Conta criada. Você já pode entrar.'
       : 'Conta criada. Um administrador precisa aprovar seu acesso antes do primeiro login.' };
@@ -494,7 +495,10 @@ function contaEntrarGoogle_(dados) {
         primeiroAcesso: '', ultimoAcesso: '', situacao: sit });
       registrarAuditoria_({ email: email, nome: nome }, { acao: 'USUARIO_CADASTRO', entidade: 'Usuário', entidadeId: email,
         descricao: 'Conta criada pelo próprio usuário com a conta Google — situação inicial: ' + sit, anterior: null, novo: { situacao: sit } });
-      if (sit !== SITUACAO.ATIVO) return { mensagem: 'Cadastro recebido. Um administrador precisa aprovar seu acesso antes do primeiro login.' };
+      if (sit !== SITUACAO.ATIVO) {
+        notificarAdminsSolicitacao_({ email: email, nome: nome, matricula: limpar_(dados.matricula), lotacao: limpar_(dados.lotacao) }, 'conta Google');
+        return { mensagem: 'Cadastro recebido. Um administrador precisa aprovar seu acesso antes do primeiro login.' };
+      }
       return abrirSessao_(email, 'google', false);
     });
   }
@@ -551,7 +555,7 @@ function acaoListarUsuarios_(ctx) {
     var ordem = { Pendente: 0, Ativo: 1, Recusado: 2 };
     return (ordem[a.situacao] - ordem[b.situacao]) || a.nome.localeCompare(b.nome);
   });
-  return { usuarios: usuarios, acessoPermitido: cfg.acessoPermitido, modulos: MODULOS, explicitos: MODULOS_EXPLICITOS, orgaos: orgaosDaBase_() };
+  return { usuarios: usuarios, pendentes: usuarios.filter(function (u) { return u.situacao === SITUACAO.PENDENTE; }).length, acessoPermitido: cfg.acessoPermitido, modulos: MODULOS, explicitos: MODULOS_EXPLICITOS, orgaos: orgaosDaBase_() };
 }
 
 /**
@@ -580,6 +584,55 @@ function acaoCriarUsuario_(ctx, dados) {
     catch (e) { PLAT.log('Convite não enviado', e); r.convite = 'falhou'; }
     return r;
   });
+}
+
+/* ------------------------------------------------ aviso aos administradores (novas solicitações de acesso) */
+
+function contarPendentes_() {
+  return REPO.ler('Usuarios').filter(function (u) { return situacaoDoUsuario_(u.email) === SITUACAO.PENDENTE; }).length;
+}
+
+/**
+ * Envia um e-mail a cada administrador quando alguém pede acesso (cadastro que fica Pendente).
+ * Limites contra abuso do cadastro público: um aviso por e-mail solicitante a cada 24 h e até
+ * APP.AVISOS_ADMIN_DIA avisos por dia. Falha no envio não impede o cadastro (fica no log).
+ */
+function notificarAdminsSolicitacao_(sol, via) {
+  try {
+    var dia = PLAT.agoraTexto().slice(0, 10);
+    if (PLAT.cacheGet('AVISO_SOL_' + sol.email)) return false;
+    var n = Number(PLAT.cacheGet('AVISOS_ADMIN_' + dia) || 0);
+    if (n >= APP.AVISOS_ADMIN_DIA) { PLAT.log('Limite diário de avisos aos administradores atingido', sol.email); return false; }
+    var admins = lerConfiguracoes_().administradores;
+    if (!admins.length) return false;
+    PLAT.cachePut('AVISOS_ADMIN_' + dia, String(n + 1), 21600);
+    PLAT.cachePut('AVISO_SOL_' + sol.email, '1', 21600);
+    var pend = contarPendentes_();
+    var link = PLAT.propriedade('URL_SISTEMA_PUBLICO');
+    var assunto = 'Nova solicitação de acesso — Rede de Captação (' + pend + ' pendente' + (pend === 1 ? '' : 's') + ')';
+    var linhas = [['Nome', sol.nome], ['E-mail', sol.email], ['Matrícula', sol.matricula || 'Não informado'], ['Lotação', sol.lotacao || 'Não informado'],
+      ['Cadastro feito com', via], ['Solicitado em', PLAT.agoraTexto().slice(0, 16)]];
+    var texto = 'Há uma nova solicitação de acesso ao Sistema de Monitoramento da Rede de Captação.\n\n' +
+      linhas.map(function (l) { return l[0] + ': ' + l[1]; }).join('\n') +
+      '\n\nSolicitações pendentes no momento: ' + pend + '.\n\nPara liberar ou recusar, entre no sistema' + (link ? ' (' + link + ')' : '') +
+      ' e abra "Usuários e perfis". Antes de liberar, ajuste o perfil, os módulos e os órgãos.\n\nSECAP · Prefeitura de Goiânia';
+    var html = '<div style="font-family:Arial,sans-serif;color:#1d2b33;max-width:560px">' +
+      '<div style="height:6px;background:linear-gradient(90deg,#FFF200 25%,#F37021 25% 50%,#194621 50% 75%,#002F47 75%)"></div>' +
+      '<h2 style="color:#002F47;font-size:18px">Nova solicitação de acesso</h2>' +
+      '<p>Há uma nova solicitação de acesso ao Sistema de Monitoramento da Rede de Captação.</p>' +
+      '<table style="border-collapse:collapse;font-size:14px">' + linhas.map(function (l) {
+        return '<tr><td style="padding:4px 12px 4px 0;color:#556563">' + escaparHtml_(l[0]) + '</td><td style="padding:4px 0"><strong>' + escaparHtml_(l[1]) + '</strong></td></tr>';
+      }).join('') + '</table>' +
+      '<p style="background:#FDE9DC;padding:10px 14px;border-radius:8px"><strong>' + pend + '</strong> solicitaç' + (pend === 1 ? 'ão pendente' : 'ões pendentes') + ' no momento.</p>' +
+      '<p>Para liberar ou recusar, entre no sistema e abra <strong>Usuários e perfis</strong>. Antes de liberar, ajuste o perfil, os módulos e os órgãos.</p>' +
+      (link ? '<p><a href="' + escaparHtml_(link) + '" style="display:inline-block;background:#002F47;color:#fff;padding:10px 20px;border-radius:999px;text-decoration:none;font-weight:bold">Abrir o sistema</a></p>' : '') +
+      '<p style="color:#556563;font-size:13px">Aviso automático enviado aos administradores do sistema. SECAP · Prefeitura de Goiânia</p></div>';
+    PLAT.enviarEmail(admins.join(','), assunto, texto, html);
+    return true;
+  } catch (e) {
+    PLAT.log('Aviso aos administradores não enviado', e);
+    return false;
+  }
 }
 
 /** Administrador (re)envia ao usuário um código para ele mesmo definir a senha. O administrador não vê o código. */

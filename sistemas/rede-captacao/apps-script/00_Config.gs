@@ -9,7 +9,7 @@
 
 var APP = Object.freeze({
   NOME: 'Sistema de Monitoramento da Rede de Captação',
-  VERSAO: '2.3.1',
+  VERSAO: '2.4.0',
   // Conta proprietária: sempre administradora (mesma regra do sistema de Modernização).
   EMAIL_PROPRIETARIO: 'secap.goiania@gmail.com',
   SESSAO_TTL_SEG: 21600,          // 6 horas sem uso encerram a sessão
@@ -27,7 +27,8 @@ var APP = Object.freeze({
   CONVITE_TTL_SEG: 21600,         // código de primeiro acesso (usuário criado pelo administrador) vale 6 horas
   RECUPERACAO_TENTATIVAS: 5,      // tentativas de código antes de invalidá-lo
   RECUPERACAO_PEDIDOS_MAX: 3,     // pedidos de código por e-mail a cada 15 minutos
-  GOOGLE_VALIDADE_SEG: 180,       // validade da confirmação de login com Google
+  GOOGLE_VALIDADE_SEG: 180,
+  AVISOS_ADMIN_DIA: 30,           // e-mails de "nova solicitação de acesso" aos administradores por dia (proteção da cota)       // validade da confirmação de login com Google
   ANALISE_TTL_SEG: 3600,          // análise de upload fica disponível por 1 hora
   DIAS_RISCO: 60,                 // regra da planilha: fim da vigência a menos de 60 dias = "Em Risco"
   ORIGEM_CARGA: 'Carga inicial (aba Nov.26)',
