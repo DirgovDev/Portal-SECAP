@@ -49,3 +49,9 @@ iframe { flex: 1; width: 100%; border: 0; min-height: 100vh; background: #fff; }
 /* abaixo de 426 px: assinatura vertical, 240 px, proteção = "O" da vertical (101/565) — DS v1.1 p. 9 */
 @media (max-width: 425px) { .area-marca { --logo-w: 240px; --logo-o: calc(var(--logo-w) * 101 / 565); display: flex; justify-content: center; padding: var(--logo-o) 0; margin: 0 -16px; } .ident-interno { justify-content: center; } }
 @media (prefers-reduced-motion: reduce) { .anel { animation: none; } .carga, .barra i { transition: none; } }
+.google-janela { position: fixed; inset: 0; z-index: 20; background: rgba(0, 47, 71, .55); display: grid; place-items: center; padding: 16px; }
+.google-caixa { background: #fff; border-radius: 16px; padding: 28px; max-width: 440px; width: 100%; box-shadow: 0 8px 28px rgba(0, 0, 0, .25); }
+.google-caixa h2 { margin: 0 0 8px; color: var(--gyn-navy); font-size: 1.35rem; }
+.google-botao { min-height: 48px; margin: 16px 0; display: flex; justify-content: center; }
+.google-erro { border-left: 4px solid #C93636; background: #FBECEC; padding: 10px 14px; border-radius: var(--gyn-radius); }
+.aviso-navegador { background: #FFF8D6; border-bottom: 1px solid var(--gyn-line); padding: 8px 24px; font-size: .9rem; text-align: center; }
