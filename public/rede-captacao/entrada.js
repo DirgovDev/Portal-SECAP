@@ -8,6 +8,13 @@
   var valido = /^https:\/\/script\.google\.com\/(a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/exec$/.test(endereco);
   ['abrir-nova', 'abrir-nova-2'].forEach(function (id) { var a = document.getElementById(id); if (a && valido) a.href = endereco; });
   var limite = null, progresso = null;
+  // Abre o sistema sabendo que veio do portal (o "Entrar com Google" volta para esta página) e repassa, uma única vez,
+  // a confirmação do Google (?g=…), tirando-a do endereço desta página.
+  var parametros = '?origem=portal';
+  try {
+    var busca = new URLSearchParams(location.search), g = busca.get('g');
+    if (g) { parametros += '&g=' + encodeURIComponent(g); busca.delete('g'); history.replaceState(null, '', location.pathname + (busca.toString() ? '?' + busca : '') + location.hash); }
+  } catch (e) { /* navegador antigo: abre sem parâmetros */ }
   function mostrarFalha(msg) {
     clearTimeout(limite); clearInterval(progresso);
     carga.hidden = true; falha.hidden = false; quadro.hidden = true; document.body.classList.remove('carregado');
@@ -20,7 +27,7 @@
     var p = 10; barra.style.width = p + '%'; texto.textContent = 'Conectando ao servidor…';
     progresso = setInterval(function () { p = Math.min(90, p + 8); barra.style.width = p + '%'; if (p > 40) texto.textContent = 'Preparando as telas…'; }, 600);
     limite = setTimeout(function () { mostrarFalha(); }, 45000);
-    quadro.src = endereco;
+    quadro.src = endereco + parametros;
   }
   quadro.addEventListener('load', function () {
     if (!quadro.src) return;

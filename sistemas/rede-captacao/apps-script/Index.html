@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <!-- sem <base target="_top">: os links internos (#rota) precisam ficar dentro do quadro do Apps Script -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sistema de Monitoramento da Rede de Captação</title>
+  <?!= incluir('Ativos'); ?>
+  <?!= incluir('Estilo'); ?>
+</head>
+<body>
+  <noscript><p style="padding:24px;font-family:sans-serif">Este sistema precisa de JavaScript habilitado no navegador.</p></noscript>
+  <!-- Sistema de Monitoramento da Rede de Captação · Index.html (estrutura da página) -->
+  <div id="app"></div>
+  <div id="raiz-modal"></div>
+  <?!= incluir('Planilha'); ?>
+  <?!= incluir('Scripts'); ?>
+</body>
+</html>

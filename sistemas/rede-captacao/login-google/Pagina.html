@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <style>
+    body { margin: 0; font-family: Poppins, Arial, sans-serif; background: #F4F6F7; color: #1d2b33; }
+    .faixa { height: 8px; background: linear-gradient(90deg, #FFF200 25%, #F37021 25% 50%, #194621 50% 75%, #002F47 75%); }
+    main { max-width: 460px; margin: 48px auto; background: #fff; border-radius: 16px; padding: 32px; box-shadow: 0 2px 10px rgba(0,47,71,.12); }
+    h1 { color: #002F47; font-size: 1.3rem; margin: 0 0 12px; }
+    p { line-height: 1.5; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 0 24px; border-radius: 999px;
+      background: #002F47; color: #fff; font-weight: 700; text-decoration: none; border: 2px solid #002F47; }
+    .btn:focus-visible, a:focus-visible { outline: 3px solid #F37021; outline-offset: 3px; }
+    .sec { color: #002F47; }
+    .erro { background: #FBECEC; color: #A82828; padding: 12px 16px; border-radius: 8px; }
+    small { color: #556563; }
+  </style>
+</head>
+<body>
+  <div class="faixa" aria-hidden="true"></div>
+  <main>
+    <h1>Monitoramento da Rede de Captação</h1>
+    <? if (erro) { ?>
+      <p class="erro" role="alert"><?= erro ?></p>
+      <p><a class="sec" href="<?= trocar ?>">Usar outra conta Google</a></p>
+    <? } else { ?>
+      <p>Você vai entrar no sistema da SECAP · Prefeitura de Goiânia com a conta Google:</p>
+      <p><strong><?= email ?></strong></p>
+      <p><a class="btn" id="continuar" href="<?= destino ?>">Continuar</a></p>
+      <p><a class="sec" href="<?= trocar ?>">Não é você? Usar outra conta Google</a></p>
+      <p><small>O sistema recebe só o seu endereço de e-mail, confirmado pelo Google. A sua senha do Google não passa pelo sistema. A confirmação vale por 3 minutos.</small></p>
+    <? } ?>
+  </main>
+</body>
+</html>

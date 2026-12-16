@@ -1,0 +1,2090 @@
+<script>
+/**
+ * Sistema de Monitoramento da Rede de Captação · Scripts.html · v2.2.0
+ * Interface (HTML/CSS/JS puro). Toda regra de negócio fica no servidor (arquivos .gs);
+ * a interface só exibe dados e envia pedidos por chamar(acao, dados).
+ *  - No Apps Script: google.script.run.api(token, acao, dados).
+ *  - No protótipo offline: SERVIDOR_LOCAL.api(...) (mesmo núcleo, dados no navegador).
+ *
+ * v2.1.0 — Design System GYN UI v1.1 (cores oficiais, tokens --gyn-*, botões Principal/Destaque/Contorno/Sucesso,
+ *          assinatura ≥ 340 px com proteção do "O", foco adaptativo, "Não informado", envio de arquivo com área de arraste
+ *          e botão, folha inferior em telas estreitas) e análise do monitoramento restrita ao módulo ANALISE.
+ * v2.0.0 — design system da Prefeitura de Goiânia (GYN UI), navegação por endereço (#rota) no padrão do
+ * Sistema de Gestão de OKRs, área de Monitoramento em 4 etapas, alto contraste, "pular para o conteúdo",
+ * "voltar ao topo", filtros ativos removíveis, paginação, estados vazios, confirmações e notificações.
+ */
+(function () {
+  'use strict';
+
+  /* =========================================================================
+   *  Estado e comunicação
+   * ====================================================================== */
+  const Estado = {
+    token: lerSessao(),
+    usuario: null,
+    modulos: {},
+    rota: '',
+    filtros: { registros: {}, auditoria: {}, monitoramento: {}, usuarios: {}, campos: {} },
+    paginas: {},
+    ultimaLista: null,
+    analise: null,
+    sujo: false,          // alterações não salvas no formulário de monitoramento
+    hashAtual: '',        // último endereço exibido (para desfazer navegação com alterações não salvas)
+    confirmandoSaida: false,
+    config: {},           // configuração pública da tela de entrada (login com Google, parâmetros da proteção de senha)
+    parametros: {}        // parâmetros do endereço (?g=confirmação do Google, ?origem=portal)
+  };
+  const ROTULO_PERFIL = { Administrador: 'Administrador', Editor: 'Editor', Consulta: 'Consulta' };
+
+  function lerSessao() { try { return sessionStorage.getItem('rc_token') || ''; } catch (e) { return ''; } }
+  function gravarSessao(t) { try { if (t) sessionStorage.setItem('rc_token', t); else sessionStorage.removeItem('rc_token'); } catch (e) { /* armazenamento indisponível */ } }
+
+  function transportar(fn, args) {
+    return new Promise((ok, falha) => {
+      const tratar = (texto) => {
+        let r;
+        try { r = JSON.parse(texto); } catch (e) { r = { ok: false, erro: 'Resposta inválida do servidor. Tente novamente.' }; }
+        if (r.ok) ok(r.dados); else falha(r);
+      };
+      if (window.SERVIDOR_LOCAL) {
+        // copia os argumentos no momento da chamada, como o google.script.run faz (o formulário pode mudar antes da resposta)
+        args = JSON.parse(JSON.stringify(args));
+        setTimeout(() => {
+          try { tratar(window.SERVIDOR_LOCAL[fn].apply(null, args)); }
+          catch (e) { console.error(e); falha({ erro: 'Erro inesperado: ' + e.message }); }
+        }, 15);
+      } else if (window.google && google.script && google.script.run) {
+        const runner = google.script.run
+          .withSuccessHandler(tratar)
+          .withFailureHandler((e) => falha({ erro: 'Falha de comunicação com o servidor. Verifique a conexão e tente novamente. (' + (e && e.message ? e.message : e) + ')', rede: true }));
+        runner[fn].apply(runner, args);
+      } else {
+        falha({ erro: 'Servidor indisponível: abra o sistema pelo endereço oficial ou use a versão offline.', rede: true });
+      }
+    });
+  }
+
+  function chamar(acao, dados) {
+    return transportar('api', [Estado.token, acao, dados || {}]).catch((r) => {
+      if (r.codigo === 'sessao') { Estado.token = ''; gravarSessao(''); Estado.sujo = false; renderEntrada(r.erro); }
+      throw r;
+    });
+  }
+  function chamarPublica(acao, dados) { return transportar('apiPublica', [acao, dados || {}]); }
+  function falhou(r) { if (!r || r.codigo !== 'sessao') aviso((r && r.erro) || 'Erro inesperado.', 'erro'); }
+
+  /* =========================================================================
+   *  Senhas: a senha em texto nunca sai do navegador. Aqui ela vira uma "prova" PBKDF2-SHA256
+   *  (100 mil iterações, sal = prefixo + e-mail); só a prova vai ao servidor, que ainda aplica sal
+   *  próprio e HMAC com chave secreta. Ninguém — nem administradores — vê ou recupera a senha.
+   * ====================================================================== */
+  const PBKDF2_PADRAO = { iteracoes: 100000, prefixo: 'rede-captacao|' };
+  function criptoDisponivel() { return !!(window.crypto && window.crypto.subtle && window.TextEncoder); }
+  function provaSenha(email, senha) {
+    if (!criptoDisponivel()) return Promise.reject({ erro: 'Este navegador não oferece a proteção de senha exigida (Web Crypto). Use um navegador atualizado: Chrome, Edge, Firefox ou Safari.' });
+    const cfg = (Estado.config && Estado.config.pbkdf2) || PBKDF2_PADRAO;
+    const enc = new TextEncoder();
+    return Promise.resolve()
+      .then(() => crypto.subtle.importKey('raw', enc.encode(String(senha)), 'PBKDF2', false, ['deriveBits']))
+      .then((k) => crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(cfg.prefixo + String(email || '').trim().toLowerCase()), iterations: cfg.iteracoes }, k, 256))
+      .then((b) => Array.from(new Uint8Array(b)).map((x) => ('0' + x.toString(16)).slice(-2)).join(''))
+      .catch((e) => { throw (e && e.erro) ? e : { erro: 'Não foi possível proteger a senha neste navegador (' + ((e && e.message) || e) + ').' }; });
+  }
+  /** Regras da senha nova (conferidas aqui, porque o servidor não recebe a senha). */
+  function problemaNovaSenha(senha, confirmacao) {
+    const min = (Estado.config && Estado.config.senhaMin) || 8;
+    if (String(senha).length < min) return 'A senha precisa ter ao menos ' + min + ' caracteres.';
+    if (!/[a-zA-Z]/.test(senha) || !/\d/.test(senha)) return 'A senha precisa ter letras e números.';
+    if (confirmacao !== undefined && senha !== confirmacao) return 'A confirmação da senha não confere.';
+    return '';
+  }
+  const AJUDA_SENHA = 'Mínimo de 8 caracteres, com letras e números. A senha é protegida neste navegador antes de ser enviada: ninguém, nem os administradores, consegue vê-la.';
+
+  /* =========================================================================
+   *  Utilitários de interface
+   * ====================================================================== */
+  function h(tag, props, ...filhos) {
+    const el = document.createElement(tag);
+    if (props) {
+      Object.keys(props).forEach((k) => {
+        const v = props[k];
+        if (v === null || v === undefined || v === false) return;
+        if (k === 'class') el.className = v;
+        else if (k === 'text') el.textContent = v;
+        else if (k.slice(0, 2) === 'on') el.addEventListener(k.slice(2), v);
+        else if (k === 'value') el.value = v;
+        else if (k === 'checked') el.checked = !!v;
+        else if (k === 'disabled') el.disabled = !!v;
+        else if (k === 'selected') el.selected = !!v;
+        else el.setAttribute(k, v === true ? '' : v);
+      });
+    }
+    adicionar(el, filhos);
+    return el;
+  }
+  function adicionar(el, filhos) {
+    filhos.forEach((f) => {
+      if (f === null || f === undefined || f === false) return;
+      if (Array.isArray(f)) adicionar(el, f);
+      else el.appendChild(f instanceof Node ? f : document.createTextNode(String(f)));
+    });
+    return el;
+  }
+  function limparEl(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  function $(id) { return document.getElementById(id); }
+  let seq = 0;
+  function uid(p) { seq += 1; return (p || 'id') + '-' + seq; }
+
+  function fmtDataHora(s) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?/.exec(s || '');
+    return m ? m[3] + '/' + m[2] + '/' + m[1] + (m[4] ? ' ' + m[4] + ':' + m[5] : '') : (s || 'Não informado');
+  }
+  function brParaIso(s) { const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(String(s || '').trim()); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
+  function isoParaBr(s) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim()); return m ? m[3] + '/' + m[2] + '/' + m[1] : String(s || ''); }
+  function dias(ini, fim) {
+    const a = brParaIso(ini) || ini, b = brParaIso(fim) || fim;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(a) || !/^\d{4}-\d{2}-\d{2}$/.test(b)) return null;
+    return Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a + 'T00:00:00Z')) / 86400000);
+  }
+  function pct(v) { return v === null || v === undefined || v === '' ? '—' : (Math.round(v * 1000) / 10).toLocaleString('pt-BR') + '%'; }
+  function pode(modulo) { return !!Estado.usuario && (Estado.usuario.admin || Estado.usuario.modulos.indexOf(modulo) !== -1); }
+
+  /* ----- notificações (DS: aviso breve para sucesso; mensagem persistente para erro) ----- */
+  function aviso(msg, tipo) {
+    let box = $('avisos');
+    if (!box) { box = h('div', { id: 'avisos', 'aria-live': 'polite' }); document.body.appendChild(box); }
+    const persistente = tipo === 'erro';
+    if (tipo === 'sucesso') box.querySelectorAll('.toast.erro').forEach((x) => x.remove());   // a ação deu certo: o erro anterior deixou de valer
+    const t = h('div', { class: 'toast' + (tipo ? ' ' + tipo : ''), role: persistente ? 'alert' : 'status' },
+      h('span', { text: msg }),
+      h('button', { type: 'button', 'aria-label': 'Fechar notificação', text: '×', onclick: () => remover() }));
+    function remover() { t.remove(); if (!box.children.length) document.body.classList.remove('com-toast'); }
+    box.appendChild(t);
+    document.body.classList.add('com-toast');
+    if (!persistente) setTimeout(remover, 4500);
+    while (box.children.length > 4) box.firstChild.remove();
+  }
+
+  /* ----- tela de carregamento (DS seção 10: show/step/finish/hide) ----- */
+  const Carga = (function () {
+    let el = null, progresso = 8;
+    function construir() {
+      if (el) return el;
+      const logo = logoNegativa();
+      el = h('div', { class: 'carga escuro', role: 'status', 'aria-live': 'polite' },
+        h('div', { class: 'cartao-carga' }, logo, h('div', { class: 'anel', 'aria-hidden': 'true' }),
+          h('div', null, h('p', { class: 'etapa', text: 'SECAP · Rede de Captação' }), h('h1', { style: 'color:#fff;font-size:1.375rem', text: 'Preparando o sistema' })),
+          h('p', { class: 'passo-carga', text: 'Carregando…' }),
+          h('div', { class: 'barra', 'aria-hidden': 'true' }, h('i'))));
+      document.body.appendChild(el);
+      return el;
+    }
+    function desenhar() { if (el) el.querySelector('.barra i').style.width = progresso + '%'; }
+    return {
+      mostrar(msg) { construir(); el.hidden = false; el.classList.remove('saindo'); progresso = 8; desenhar(); if (msg) el.querySelector('.passo-carga').textContent = msg; const app = $('app'); if (app) app.setAttribute('aria-busy', 'true'); },
+      etapa(msg, valor) { if (!el) return; if (msg) el.querySelector('.passo-carga').textContent = msg; if (typeof valor === 'number') { progresso = Math.max(progresso, Math.min(100, valor)); desenhar(); } },
+      concluir() {
+        if (!el || el.hidden) return;
+        this.etapa('Tudo pronto!', 100);
+        const app = $('app'); if (app) app.removeAttribute('aria-busy');
+        setTimeout(() => { el.classList.add('saindo'); setTimeout(() => { el.hidden = true; }, 450); }, 200);
+      },
+      esconder() { if (el) { el.hidden = true; el.classList.remove('saindo'); } const app = $('app'); if (app) app.removeAttribute('aria-busy'); }
+    };
+  })();
+
+  /** Região viva discreta para anunciar progresso e resultados não urgentes (role=status). */
+  function anunciar(texto) {
+    let r = $('anuncio');
+    if (!r) { r = h('div', { id: 'anuncio', class: 'sr', role: 'status', 'aria-live': 'polite' }); document.body.appendChild(r); }
+    r.textContent = ''; setTimeout(() => { r.textContent = texto; }, 30);
+  }
+
+  /* ----- botão em progresso: bloqueia envio duplicado ----- */
+  function ocupado(botao, promessa) {
+    if (!botao) return promessa;
+    botao.disabled = true; botao.classList.add('ocupado'); botao.setAttribute('aria-busy', 'true');
+    anunciar((botao.textContent || 'Ação').trim() + ': em andamento…');      // anuncia sem tirar o foco do lugar
+    const fim = () => { botao.disabled = false; botao.classList.remove('ocupado'); botao.removeAttribute('aria-busy'); };
+    return promessa.then((r) => { fim(); return r; }, (e) => { fim(); throw e; });
+  }
+
+  /* ----- janela modal acessível: foco preso, Esc, retorno do foco ----- */
+  function modal(titulo, conteudo, botoes, opcoes) {
+    opcoes = opcoes || {};
+    const raiz = $('raiz-modal');
+    const anterior = document.activeElement;
+    const idTitulo = uid('modal-titulo');
+    const rodape = h('div', { class: 'modal-rodape' });
+    const corpo = h('div', { class: 'modal-corpo' }, conteudo);
+    const caixa = h('div', { class: 'modal' + (opcoes.largo ? ' largo' : ''), role: opcoes.alerta ? 'alertdialog' : 'dialog', 'aria-modal': 'true', 'aria-labelledby': idTitulo },
+      h('div', { class: 'modal-cab' }, h('h2', { id: idTitulo, text: titulo }), h('button', { type: 'button', class: 'fechar', 'aria-label': 'Fechar janela', text: '×', onclick: () => fechar() })),
+      corpo, rodape);
+    const fundo = h('div', { class: 'fundo-modal', onmousedown: (e) => { if (e.target === fundo && !opcoes.semFecharFora) fechar(); } }, caixa);
+    function focaveis() { return Array.from(caixa.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')); }
+    function teclado(e) {
+      if (raiz.lastChild !== fundo) return;
+      if (e.key === 'Escape') { e.preventDefault(); fechar(); return; }
+      if (e.key === 'Tab') {
+        const f = focaveis(); if (!f.length) return;
+        if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+        else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
+      }
+    }
+    function fechar() {
+      fundo.remove(); document.removeEventListener('keydown', teclado);
+      if (!raiz.children.length) document.body.classList.remove('modal-aberto');
+      if (opcoes.aoFechar) opcoes.aoFechar();
+      if (anterior && anterior.focus && document.body.contains(anterior)) anterior.focus();
+    }
+    document.addEventListener('keydown', teclado);
+    (botoes || [{ texto: 'Fechar' }]).forEach((b) => {
+      rodape.appendChild(h('button', { type: 'button', class: 'btn ' + (b.classe || ''), text: b.texto, onclick: (e) => (b.acao ? b.acao(fechar, e.currentTarget) : fechar()) }));
+    });
+    raiz.appendChild(fundo);
+    document.body.classList.add('modal-aberto');
+    setTimeout(() => { const f = corpo.querySelector('input:not([disabled]), textarea:not([disabled]), select:not([disabled])') || caixa.querySelector('.fechar'); if (f) f.focus(); }, 20);
+    return { fechar, corpo, rodape };
+  }
+
+  /** Confirmação explícita (DS: explicar efeito e objeto afetado). */
+  function confirmar(titulo, conteudo, textoBotao, classe) {
+    return new Promise((ok) => {
+      let respondeu = false;
+      modal(titulo, conteudo, [
+        { texto: 'Cancelar', acao: (f) => { respondeu = true; f(); ok(false); } },
+        { texto: textoBotao || 'Confirmar', classe: classe || 'primario', acao: (f) => { respondeu = true; f(); ok(true); } }
+      ], { alerta: true, aoFechar: () => { if (!respondeu) ok(false); } });
+    });
+  }
+
+  /** Confirmação com motivo obrigatório (exclusões e reversões). */
+  function pedirMotivo(titulo, explicacao, textoBotao, executar) {
+    const idM = uid('motivo'), idE = uid('motivo-erro');
+    const area = h('textarea', { id: idM, rows: 3, 'aria-describedby': idE, maxlength: '500' });
+    const erro = h('span', { class: 'erro-campo', id: idE, hidden: true });
+    modal(titulo, [explicacao, h('div', { class: 'campo', style: 'margin-top:16px' }, h('label', { for: idM }, 'Motivo', h('span', { class: 'obrigatorio', 'aria-hidden': 'true', text: '*' })), area, erro)], [
+      { texto: 'Cancelar' },
+      { texto: textoBotao, classe: 'perigo-solido', acao: (fechar, botao) => {
+        if (area.value.trim().length < 5) { erro.hidden = false; erro.textContent = 'informe o motivo (ao menos 5 caracteres).'; area.setAttribute('aria-invalid', 'true'); area.focus(); return; }
+        ocupado(botao, executar(area.value)).then(() => fechar()).catch(falhou);
+      } }
+    ], { alerta: true });
+  }
+
+  /** Campo de formulário com rótulo persistente, ajuda e erro associados. */
+  function campo(rotulo, controle, op) {
+    op = op || {};
+    const id = controle.id || uid('c');
+    controle.id = id;
+    const idAjuda = op.ajuda ? id + '-ajuda' : null, idErro = id + '-erro';
+    const descr = [idAjuda, idErro].filter(Boolean).join(' ');
+    controle.setAttribute('aria-describedby', (controle.getAttribute('aria-describedby') ? controle.getAttribute('aria-describedby') + ' ' : '') + descr);
+    if (op.obrigatorio) controle.setAttribute('aria-required', 'true');
+    return h('div', { class: 'campo ' + (op.classe || ''), 'data-campo': op.chave || null },
+      h('label', { for: id }, rotulo, op.obrigatorio ? h('span', { class: 'obrigatorio', 'aria-hidden': 'true', text: '*' }) : null, op.extra || null),
+      op.envolver ? op.envolver(controle) : controle,
+      op.ajuda ? h('span', { class: 'ajuda', id: idAjuda, text: op.ajuda }) : null,
+      op.depois || null,
+      h('span', { class: 'erro-campo', id: idErro, hidden: true }));
+  }
+
+  /** Área de texto com limite e contador "N caracteres restantes". */
+  function areaTexto(valor, limite, op) {
+    op = op || {};
+    const id = uid('t'), idCont = id + '-cont';
+    const ta = h('textarea', { id, rows: op.linhas || 4, maxlength: String(limite), placeholder: op.placeholder || null, disabled: op.desabilitado, 'aria-describedby': idCont });
+    ta.value = valor || '';
+    const cont = h('span', { class: 'contador', id: idCont, 'aria-live': 'off' });
+    function atualizar() {
+      const resta = limite - ta.value.length;
+      cont.textContent = resta + ' caracteres restantes';
+      cont.classList.toggle('limite', resta <= 50);
+    }
+    ta.addEventListener('input', () => { atualizar(); if (op.aoMudar) op.aoMudar(ta.value); });
+    atualizar();
+    ta._contador = cont;
+    return ta;
+  }
+
+  function selecao(opcoes, valor, op) {
+    op = op || {};
+    const s = h('select', { id: op.id || null, disabled: op.desabilitado }, h('option', { value: '', text: op.vazio || 'Selecione…' }));
+    opcoes.forEach((o) => { const v = typeof o === 'string' ? o : o.v, t = typeof o === 'string' ? o : o.t; s.appendChild(h('option', { value: v, text: t, selected: v === valor })); });
+    if (valor && !opcoes.some((o) => (typeof o === 'string' ? o : o.v) === valor)) s.appendChild(h('option', { value: valor, text: valor + ' (valor atual, fora da lista)', selected: true }));
+    if (op.aoMudar) s.addEventListener('change', () => op.aoMudar(s.value));
+    return s;
+  }
+
+  /** Estados vazios: 'vazio' (sem registros), 'filtro' (sem resultados), 'falha', 'restrito'. */
+  function estadoVazio(tipo, titulo, texto, acao) {
+    const icone = { vazio: '+', filtro: '⌕', falha: '!', restrito: '🔒' }[tipo] || 'i';
+    return h('div', { class: 'vazio ' + (tipo === 'falha' ? 'falha' : tipo === 'restrito' ? 'restrito' : ''), role: tipo === 'falha' ? 'alert' : 'status' },
+      h('span', { class: 'ic', 'aria-hidden': 'true', text: icone }), h('h3', { text: titulo }), h('p', { text: texto }), acao || null);
+  }
+  function carregandoEl(rotulo) {
+    return h('div', { class: 'esqueleto', role: 'status', 'aria-live': 'polite' }, h('span', { class: 'sr', text: rotulo || 'Carregando…' }), h('i'), h('i'), h('i'), h('i'), h('i'));
+  }
+
+  /** Filtros ativos como itens removíveis + "Limpar filtros". */
+  function chipsFiltros(itens, aoRemover, aoLimpar) {
+    const ativos = itens.filter((i) => i.valor);
+    if (!ativos.length) return null;
+    return h('div', { class: 'filtros-ativos', role: 'group', 'aria-label': 'Filtros aplicados' },
+      h('span', { class: 'pequeno mudo', text: 'Filtros aplicados:' }),
+      ativos.map((i) => h('span', { class: 'chip-filtro' }, i.rotulo + ': ' + i.texto,
+        h('button', { type: 'button', 'aria-label': 'Remover filtro ' + i.rotulo + ': ' + i.texto, text: '×', onclick: () => aoRemover(i.chave) }))),
+      h('button', { type: 'button', class: 'btn link pequeno', text: 'Limpar filtros', onclick: aoLimpar }));
+  }
+
+  /** Paginação numerada: "Ir para página", "Mostrar N", "x–y de n". Ao trocar o tamanho, volta à primeira. */
+  function paginar(chave, total, aoMudar, tamanhos) {
+    tamanhos = tamanhos || [10, 25, 50, 100];
+    const est = Estado.paginas[chave] = Estado.paginas[chave] || { pagina: 1, tamanho: tamanhos[0] };
+    const paginas = Math.max(1, Math.ceil(total / est.tamanho));
+    if (est.pagina > paginas) est.pagina = paginas;
+    const ini = total ? (est.pagina - 1) * est.tamanho : 0, fim = Math.min(total, ini + est.tamanho);
+    const ir = h('input', { type: 'number', min: '1', max: String(paginas), value: String(est.pagina), 'aria-label': 'Ir para a página' });
+    ir.addEventListener('change', () => { const n = Math.max(1, Math.min(paginas, Number(ir.value) || 1)); est.pagina = n; aoMudar(); });
+    const tam = h('select', { 'aria-label': 'Itens por página' }, tamanhos.map((t) => h('option', { value: String(t), text: String(t), selected: t === est.tamanho })));
+    tam.addEventListener('change', () => { est.tamanho = Number(tam.value); est.pagina = 1; aoMudar(); });
+    const el = h('nav', { class: 'paginacao', 'aria-label': 'Paginação' },
+      h('div', { class: 'linha' }, h('label', { class: 'pequeno' }, 'Ir para página: ', ir), h('label', { class: 'pequeno' }, 'Mostrar: ', tam)),
+      h('div', { class: 'linha' },
+        h('span', { 'aria-live': 'polite', text: (total ? (ini + 1) + '–' + fim : '0–0') + ' de ' + total }),
+        h('button', { type: 'button', class: 'btn pequeno', 'aria-label': 'Página anterior', text: '‹', disabled: est.pagina <= 1, onclick: () => { est.pagina -= 1; aoMudar(); } }),
+        h('button', { type: 'button', class: 'btn pequeno', 'aria-label': 'Próxima página', text: '›', disabled: est.pagina >= paginas, onclick: () => { est.pagina += 1; aoMudar(); } })));
+    return { ini, fim, el };
+  }
+
+  const NI = 'Não informado';   // DS: ausência real de dado é "Não informado" (não converter em zero nem inferir)
+  function ni(v) { return v === null || v === undefined || v === '' ? h('span', { class: 'ni', text: NI }) : v; }
+  function selo(texto, tipo) { return h('span', { class: 'selo ' + (tipo || 'neutro'), text: texto }); }
+  function seloRisco(t) { return t ? selo(t, t === 'Em Risco' ? 'atencao' : t === 'No Prazo' ? 'ok' : 'neutro') : ni(''); }
+  /* Fases em sequência estável (DS p. 17): quente no início, atenção em amarelo, fria (verde) na conclusão. */
+  function seloStatusMon(t) {
+    return selo(t || NI, { 'Em elaboração': 'laranja', 'Enviado para análise': 'info', 'Devolvido para ajustes': 'atencao', 'Aprovado': 'ok' }[t] || 'neutro');
+  }
+  function seloSituacao(t) { return selo(t === 'Recusado' ? 'Recusado / inativo' : t, { Ativo: 'ok', Pendente: 'atencao', Recusado: 'erro' }[t] || 'neutro'); }
+
+  /**
+   * Assinatura (arquivo de imagem, nunca recriada em HTML). Envolvida em .area-marca, que reserva a área de proteção
+   * (largura do "O" de GOIÂNIA). Fundo claro: versão colorida; fundo azul/escuro e alto contraste: versão negativa
+   * (brasão colorido com cerco branco e tipografia branca — DS p. 10). Abaixo de 426 px, onde 340 px + proteção não
+   * cabem, usa a assinatura VERTICAL com 240 px (DS p. 9).
+   */
+  const ALT_MARCA = 'Prefeitura de Goiânia — Gestão que resolve';
+  function imgMarca(src, srcVertical, classe) {
+    const img = h('img', { class: 'logo-oficial ' + (classe || ''), src, alt: ALT_MARCA, width: '800', height: '268' });
+    if (!srcVertical) return img;
+    // <source> com as dimensões da vertical (565 × 462) para o navegador reservar a proporção correta
+    return h('picture', { class: classe || null }, h('source', { media: '(max-width: 425px)', srcset: srcVertical, width: '565', height: '462' }), img);
+  }
+  function logos() {
+    if (!window.ATIVOS) return h('strong', { text: 'Prefeitura de Goiânia' });
+    const A = window.ATIVOS;
+    return h('span', { class: 'area-marca' },
+      imgMarca(A.logoColorida, A.logoVerticalColorida, 'logo-colorida'),
+      imgMarca(A.logoNegativa, A.logoVerticalNegativa, 'logo-negativa-ac'));
+  }
+  function logoNegativa() {
+    if (!window.ATIVOS) return h('strong', { text: 'Prefeitura de Goiânia' });
+    return h('span', { class: 'area-marca' }, imgMarca(window.ATIVOS.logoNegativa, window.ATIVOS.logoVerticalNegativa, 'negativa'));
+  }
+
+  /* ----- alto contraste (DS: botão ◐, aria-pressed, preferência lembrada) ----- */
+  function aplicarContraste(ativo) {
+    document.body.classList.toggle('alto-contraste', ativo);
+    document.querySelectorAll('[data-contraste]').forEach((b) => b.setAttribute('aria-pressed', ativo ? 'true' : 'false'));
+    try { localStorage.setItem('rc_alto_contraste', ativo ? '1' : '0'); } catch (e) { /* ignora */ }
+  }
+  /** Ícone ◐ desenhado em SVG (o caractere não existe na Poppins e varia entre sistemas). */
+  function iconeContraste() {
+    const ns = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '22'); svg.setAttribute('height', '22'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
+    const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '9'); c.setAttribute('fill', 'none'); c.setAttribute('stroke', 'currentColor'); c.setAttribute('stroke-width', '2');
+    const m = document.createElementNS(ns, 'path'); m.setAttribute('d', 'M12 3a9 9 0 0 1 0 18z'); m.setAttribute('fill', 'currentColor');
+    svg.appendChild(c); svg.appendChild(m);
+    return svg;
+  }
+  function botaoContraste() {
+    return h('button', { type: 'button', class: 'btn-icone', 'data-contraste': '', 'aria-pressed': document.body.classList.contains('alto-contraste') ? 'true' : 'false',
+      title: 'Alternar alto contraste', onclick: () => { const a = !document.body.classList.contains('alto-contraste'); aplicarContraste(a); aviso(a ? 'Alto contraste ativado.' : 'Alto contraste desativado.'); } },
+    iconeContraste(), h('span', { class: 'sr', text: 'Alto contraste' }));
+  }
+
+  /* ----- voltar ao topo: aparece após a primeira dobra ----- */
+  function instalarVoltarTopo() {
+    if ($('btn-topo')) return;
+    const b = h('button', { type: 'button', id: 'btn-topo', class: 'btn-topo', hidden: true, 'aria-label': 'Voltar ao topo da página' },
+      h('span', { 'aria-hidden': 'true', text: '↑' }), h('span', { class: 'rot', text: 'Voltar ao topo' }));
+    b.addEventListener('click', () => {
+      const suave = !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+      try { window.scrollTo({ top: 0, behavior: suave ? 'smooth' : 'auto' }); } catch (e) { window.scrollTo(0, 0); }
+      const alvo = document.querySelector('main h1') || $('conteudo');
+      if (alvo) { alvo.tabIndex = -1; try { alvo.focus({ preventScroll: true }); } catch (e) { alvo.focus(); } }
+    });
+    document.body.appendChild(b);
+    let pendente = false;
+    const atualizar = () => { pendente = false; const mostrar = (window.pageYOffset || document.documentElement.scrollTop || 0) > window.innerHeight; if (b.hidden === mostrar) b.hidden = !mostrar; };
+    window.addEventListener('scroll', () => { if (pendente) return; pendente = true; (window.requestAnimationFrame || ((f) => setTimeout(f, 50)))(atualizar); }, { passive: true });
+    window.addEventListener('resize', atualizar);
+  }
+
+  /* =========================================================================
+   *  Endereço (#rota) — funciona igual no navegador e dentro do Apps Script
+   * ----------------------------------------------------------------------
+   * No Apps Script, a página roda num quadro (userCodeAppPanel) de outro domínio: mexer em location.hash
+   * ou seguir um link "#rota" com <base target="_top"> leva a janela principal para o endereço do quadro
+   * e a tela fica em branco. Lá o endereço é controlado por google.script.history (push/replace) e lido por
+   * google.script.url.getLocation; os botões Voltar/Avançar chegam pelo setChangeHandler. Fora do Apps Script
+   * (versão offline e testes) usa-se location.hash e o evento hashchange.
+   * ====================================================================== */
+  const Rota = (function () {
+    let atual = '', aoMudar = null;
+    const gas = () => !!(window.google && google.script && google.script.history && google.script.url);
+    const normal = (x) => { x = String(x || '').trim(); return !x ? '' : (x.charAt(0) === '#' ? x : '#' + x); };
+    return {
+      get noAppsScript() { return gas(); },
+      hash() { return gas() ? atual : (location.hash || ''); },
+      /** Liga a observação de mudanças externas (Voltar/Avançar, hashchange) e lê o endereço inicial. */
+      iniciar(callback) {
+        aoMudar = callback;
+        if (gas()) {
+          try { google.script.history.setChangeHandler((e) => { atual = normal(e && e.location && e.location.hash); if (aoMudar) aoMudar(); }); } catch (e) { /* sem histórico: segue só com navegação interna */ }
+          return new Promise((ok) => {
+            let feito = false; const fim = () => { if (!feito) { feito = true; ok(); } };
+            try { google.script.url.getLocation((loc) => { atual = normal(loc && loc.hash); fim(); }); } catch (e) { fim(); }
+            setTimeout(fim, 1500);   // não trava a abertura se a leitura do endereço demorar
+          });
+        }
+        window.onhashchange = () => { if (aoMudar) aoMudar(); };
+        return Promise.resolve();
+      },
+      /** Vai para uma rota (registra no histórico). No Apps Script avisa a aplicação na hora. */
+      ir(destino) {
+        const h = normal(destino);
+        if (gas()) {
+          atual = h;
+          try { google.script.history.push(null, null, h.slice(1)); } catch (e) { /* histórico indisponível */ }
+          if (aoMudar) aoMudar();
+        } else if (location.hash === h) { if (aoMudar) aoMudar(); } else location.hash = h;
+      },
+      /** Troca o endereço sem criar entrada no histórico e sem avisar a aplicação. */
+      substituir(destino) {
+        const h = normal(destino);
+        if (gas()) { atual = h; try { google.script.history.replace(null, null, h.slice(1)); } catch (e) { /* ignora */ } }
+        else history.replaceState(null, '', location.pathname + location.search + h);
+      }
+    };
+  })();
+
+  /** Navegação interna: respeita a confirmação de alterações não salvas. */
+  function navegar(destino) {
+    if (Estado.sujo) {
+      if (Estado.confirmandoSaida) return;
+      Estado.confirmandoSaida = true;
+      confirmar('Descartar alterações?', h('p', { text: 'Há alterações não salvas no monitoramento. Deseja sair desta página e perdê-las?' }), 'Descartar e sair', 'perigo-solido')
+        .then((s) => { Estado.confirmandoSaida = false; if (s) { Estado.sujo = false; Rota.ir(destino); } });
+      return;
+    }
+    Rota.ir(destino);
+  }
+
+  /* Todo link interno "#rota" passa pelo roteador (nunca pelo navegador, que no Apps Script sairia do quadro). */
+  document.addEventListener('click', (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const a = e.target && e.target.closest ? e.target.closest('a[href^="#"]') : null;
+    if (!a) return;
+    const href = a.getAttribute('href');
+    if (!href || href === '#' || href === '#conteudo' || href === '#formulario-login') return;
+    e.preventDefault();
+    navegar(href);
+  });
+
+  /* =========================================================================
+   *  Entrada (login e cadastro)
+   * ====================================================================== */
+  /**
+   * Tela de entrada. painel: 'entrar' (padrão), 'cadastrar', 'recuperar', 'codigo' (já tenho um código),
+   * 'google' (completar cadastro de conta Google; extra = { email, confirmacao }) ou 'trocar' (senha antiga: definir nova).
+   * tipo: 'sucesso' para mensagens de confirmação (senão, atenção).
+   */
+  function renderEntrada(mensagem, painel, extra, tipo) {
+    Carga.esconder();
+    const app = limparEl($('app'));
+    limparEl($('raiz-modal')); document.body.classList.remove('modal-aberto');
+    let aba = painel || 'entrar';
+    const area = h('div', { role: 'tabpanel', id: 'painel-login' });
+    const bEntrar = h('button', { type: 'button', role: 'tab', 'aria-selected': 'true', 'aria-controls': 'painel-login', text: 'Entrar', onclick: () => trocar('entrar') });
+    const bCriar = h('button', { type: 'button', role: 'tab', 'aria-selected': 'false', 'aria-controls': 'painel-login', text: 'Criar conta', onclick: () => trocar('cadastrar') });
+    const abas = h('div', { class: 'abas-login', role: 'tablist', 'aria-label': 'Entrar ou criar conta' }, bEntrar, bCriar);
+    function trocar(q) {
+      aba = q;
+      bEntrar.setAttribute('aria-selected', q !== 'cadastrar'); bCriar.setAttribute('aria-selected', q === 'cadastrar');
+      abas.hidden = ['google', 'trocar'].indexOf(q) !== -1;
+      desenhar();
+      const f = area.querySelector('input:not([readonly])'); if (f && painel !== undefined) f.focus();
+    }
+    const link = (texto, fn) => h('button', { type: 'button', class: 'link-texto', text: texto, onclick: fn });
+    const botaoGoogle = () => {
+      if (!Estado.config.google) return null;
+      const r = Estado.parametros.origem === 'portal' ? 'portal' : 'sistema';
+      return h('div', { class: 'pilha', style: 'margin-top:16px' },
+        h('div', { class: 'ou', 'aria-hidden': 'true' }, h('span', { text: 'ou' })),
+        h('a', { class: 'btn google', href: Estado.config.google + '?r=' + r, target: '_top', rel: 'noopener' },
+          h('span', { class: 'g', 'aria-hidden': 'true', text: 'G' }), 'Entrar com Google'),
+        h('p', { class: 'pequeno mudo', text: 'Use a conta Google do seu e-mail cadastrado. A sua senha do Google não passa por este sistema.' }));
+    };
+    function desenhar() {
+      limparEl(area);
+      if (aba === 'entrar') {
+        const email = h('input', { type: 'email', autocomplete: 'username', placeholder: 'nome@exemplo.gov.br' });
+        const senha = h('input', { type: 'password', autocomplete: 'current-password' });
+        const botao = h('button', { type: 'submit', class: 'btn primario', text: 'Entrar' });
+        const form = h('form', { class: 'pilha', novalidate: true }, campo('E-mail', email, { obrigatorio: true }), campo('Senha', senha, { obrigatorio: true }), botao,
+          h('p', { class: 'pequeno' }, link('Esqueci minha senha', () => { Estado.emailRecuperacao = email.value.trim(); trocar('recuperar'); })));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (!email.value.trim() || !senha.value) { aviso('Informe e-mail e senha.', 'erro'); (email.value.trim() ? senha : email).focus(); return; }
+          const em = email.value.trim(), se = senha.value;
+          ocupado(botao, provaSenha(em, se)
+            .then((prova) => chamarPublica('entrar', { email: em, prova })
+              .catch((r) => { if (r && r.codigo === 'senha_antiga') return chamarPublica('entrar', { email: em, prova, senha: se }); throw r; })))
+            .then((d) => { Estado.token = d.token; gravarSessao(d.token); iniciarApp(true); })
+            .catch((r) => { falhou(r); senha.value = ''; senha.focus(); });
+        });
+        area.appendChild(form);
+        const g = botaoGoogle(); if (g) area.appendChild(g);
+        if (window.MODO_PROTOTIPO && window.CONTAS_DEMO_) {
+          area.appendChild(h('div', { class: 'alerta info demo', style: 'margin-top:16px' }, h('div', null,
+            h('strong', { text: 'Protótipo — contas de demonstração' }),
+            h('div', null, window.CONTAS_DEMO_.map((c) => h('button', { type: 'button', class: 'btn pequeno', title: c.email,
+              text: (c.perfil || c.situacao) + ' · ' + c.nome.split(' ')[0], onclick: () => { email.value = c.email; senha.value = c.senha; botao.focus(); } }))),
+            h('p', { class: 'pequeno', style: 'margin-top:8px' }, 'Os dados ficam só neste navegador. ',
+              h('a', { href: '#', text: 'Reiniciar dados do protótipo', onclick: (e) => {
+                e.preventDefault();
+                confirmar('Reiniciar protótipo', h('p', { text: 'Apaga tudo o que foi feito neste navegador (registros, monitoramentos, usuários e auditoria) e recarrega a base da aba Nov.26. Esta ação não pode ser desfeita.' }), 'Reiniciar', 'perigo-solido')
+                  .then((s) => { if (s) { window.SERVIDOR_LOCAL.reiniciar(); aviso('Dados do protótipo reiniciados.', 'sucesso'); } });
+              } })))));
+        }
+      } else if (aba === 'cadastrar') {
+        const f = { nome: h('input', { type: 'text', autocomplete: 'name' }), email: h('input', { type: 'email', autocomplete: 'email' }),
+          matricula: h('input', { type: 'text' }), lotacao: h('input', { type: 'text' }),
+          senha: h('input', { type: 'password', autocomplete: 'new-password' }), confirmacao: h('input', { type: 'password', autocomplete: 'new-password' }) };
+        const botao = h('button', { type: 'submit', class: 'btn primario', text: 'Criar conta' });
+        const form = h('form', { class: 'pilha', novalidate: true },
+          campo('Nome completo', f.nome, { obrigatorio: true }), campo('E-mail', f.email, { obrigatorio: true }), campo('Matrícula', f.matricula),
+          campo('Lotação (órgão)', f.lotacao), campo('Senha', f.senha, { obrigatorio: true, ajuda: AJUDA_SENHA }),
+          campo('Confirme a senha', f.confirmacao, { obrigatorio: true }), botao,
+          h('p', { class: 'pequeno mudo', text: 'Contas de e-mails ou domínios da lista de acesso permitido ficam ativas na hora; as demais aguardam aprovação de um administrador.' }));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const problema = problemaNovaSenha(f.senha.value, f.confirmacao.value);
+          if (problema) { aviso(problema, 'erro'); f.senha.focus(); return; }
+          const em = f.email.value.trim();
+          ocupado(botao, provaSenha(em, f.senha.value).then((prova) => chamarPublica('cadastrar', { nome: f.nome.value, email: em, matricula: f.matricula.value, lotacao: f.lotacao.value, prova })))
+            .then((r) => renderEntrada(r.mensagem, 'entrar', null, 'sucesso')).catch(falhou);
+        });
+        area.appendChild(form);
+        const g = botaoGoogle(); if (g) { g.querySelector('a').lastChild.textContent = 'Criar conta com Google'; area.appendChild(g); }
+      } else if (aba === 'recuperar') {
+        const email = h('input', { type: 'email', autocomplete: 'username', value: Estado.emailRecuperacao || '' });
+        const botao = h('button', { type: 'submit', class: 'btn primario', text: 'Enviar código' });
+        const form = h('form', { class: 'pilha', novalidate: true },
+          h('h3', { text: 'Esqueci minha senha' }),
+          h('p', { class: 'pequeno', text: 'Informe o e-mail da sua conta. Enviaremos um código de 8 caracteres, válido por 30 minutos, para você definir uma nova senha.' }),
+          campo('E-mail', email, { obrigatorio: true }), botao,
+          h('p', { class: 'pequeno' }, link('Já tenho um código', () => { Estado.emailRecuperacao = email.value.trim(); trocar('codigo'); }), ' · ', link('Voltar para Entrar', () => trocar('entrar'))));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const em = email.value.trim();
+          if (!em) { aviso('Informe o e-mail.', 'erro'); email.focus(); return; }
+          ocupado(botao, chamarPublica('solicitarRecuperacao', { email: em })).then((r) => {
+            Estado.emailRecuperacao = em; Estado.codigoDemonstracao = r.demonstracao || '';
+            aviso(r.mensagem, 'sucesso'); trocar('codigo');
+          }).catch(falhou);
+        });
+        area.appendChild(form);
+      } else if (aba === 'codigo') {
+        const f = { email: h('input', { type: 'email', autocomplete: 'username', value: Estado.emailRecuperacao || '' }),
+          codigo: h('input', { type: 'text', autocomplete: 'one-time-code', inputmode: 'text', maxlength: '12', placeholder: 'Ex.: K7M2Q9XP', style: 'text-transform:uppercase;letter-spacing:3px' }),
+          senha: h('input', { type: 'password', autocomplete: 'new-password' }), confirmacao: h('input', { type: 'password', autocomplete: 'new-password' }) };
+        const botao = h('button', { type: 'submit', class: 'btn primario', text: 'Definir nova senha' });
+        const demo = Estado.codigoDemonstracao ? h('div', { class: 'alerta info', role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: 'i' }),
+          h('div', null, 'Versão offline: não há envio de e-mail. Código de demonstração: ', h('strong', { text: Estado.codigoDemonstracao }))) : null;
+        const form = h('form', { class: 'pilha', novalidate: true },
+          h('h3', { text: 'Definir nova senha com o código' }), demo,
+          h('p', { class: 'pequeno', text: 'Use o código recebido por e-mail (recuperação de senha ou primeiro acesso criado por um administrador).' }),
+          campo('E-mail', f.email, { obrigatorio: true }), campo('Código recebido por e-mail', f.codigo, { obrigatorio: true }),
+          campo('Nova senha', f.senha, { obrigatorio: true, ajuda: AJUDA_SENHA }), campo('Confirme a nova senha', f.confirmacao, { obrigatorio: true }), botao,
+          h('p', { class: 'pequeno' }, link('Pedir um novo código', () => trocar('recuperar')), ' · ', link('Voltar para Entrar', () => trocar('entrar'))));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const em = f.email.value.trim();
+          if (!em || !f.codigo.value.trim()) { aviso('Informe o e-mail e o código.', 'erro'); (em ? f.codigo : f.email).focus(); return; }
+          const problema = problemaNovaSenha(f.senha.value, f.confirmacao.value);
+          if (problema) { aviso(problema, 'erro'); f.senha.focus(); return; }
+          ocupado(botao, provaSenha(em, f.senha.value).then((prova) => chamarPublica('redefinirSenha', { email: em, codigo: f.codigo.value, prova })))
+            .then((r) => { Estado.codigoDemonstracao = ''; renderEntrada(r.mensagem, 'entrar', null, 'sucesso'); }).catch(falhou);
+        });
+        area.appendChild(form);
+      } else if (aba === 'google') {
+        const f = { nome: h('input', { type: 'text', autocomplete: 'name' }), matricula: h('input', { type: 'text' }), lotacao: h('input', { type: 'text' }) };
+        const botao = h('button', { type: 'submit', class: 'btn primario', text: 'Concluir cadastro' });
+        const form = h('form', { class: 'pilha', novalidate: true },
+          h('h3', { text: 'Primeiro acesso com a conta Google' }),
+          h('p', null, 'Conta confirmada: ', h('strong', { text: extra.email }), '. Complete o cadastro para solicitar o acesso.'),
+          campo('Nome completo', f.nome, { obrigatorio: true }), campo('Matrícula', f.matricula), campo('Lotação (órgão)', f.lotacao), botao,
+          h('p', { class: 'pequeno mudo', text: 'E-mails ou domínios da lista de acesso permitido ficam ativos na hora; os demais aguardam aprovação de um administrador. Se a tela expirar, clique em "Entrar com Google" de novo.' }),
+          h('p', { class: 'pequeno' }, link('Cancelar', () => trocar('entrar'))));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          if (f.nome.value.trim().length < 3) { aviso('Informe o nome completo.', 'erro'); f.nome.focus(); return; }
+          ocupado(botao, chamarPublica('entrarGoogle', { confirmacao: extra.confirmacao, nome: f.nome.value, matricula: f.matricula.value, lotacao: f.lotacao.value }))
+            .then((d) => { if (d.token) { Estado.token = d.token; gravarSessao(d.token); iniciarApp(true); } else renderEntrada(d.mensagem, 'entrar', null, 'sucesso'); })
+            .catch((r) => renderEntrada(r.erro));
+        });
+        area.appendChild(form);
+      } else if (aba === 'trocar') {
+        const f = { senha: h('input', { type: 'password', autocomplete: 'new-password' }), confirmacao: h('input', { type: 'password', autocomplete: 'new-password' }) };
+        const botao = h('button', { type: 'submit', class: 'btn primario', text: 'Salvar nova senha e continuar' });
+        const form = h('form', { class: 'pilha', novalidate: true },
+          h('h3', { text: 'Defina uma nova senha' }),
+          h('p', { class: 'pequeno', text: 'A proteção de senhas do sistema foi reforçada. Para continuar, defina uma nova senha — diferente da anterior. Depois disso, a senha passa a ser protegida no seu navegador e ninguém consegue vê-la.' }),
+          h('p', { class: 'pequeno' }, 'Conta: ', h('strong', { text: (Estado.usuario && Estado.usuario.email) || '' })),
+          campo('Nova senha', f.senha, { obrigatorio: true, ajuda: AJUDA_SENHA }), campo('Confirme a nova senha', f.confirmacao, { obrigatorio: true }), botao,
+          h('p', { class: 'pequeno' }, link('Sair', () => { chamar('sair').catch(() => null); Estado.token = ''; gravarSessao(''); renderEntrada(); })));
+        form.addEventListener('submit', (e) => {
+          e.preventDefault();
+          const problema = problemaNovaSenha(f.senha.value, f.confirmacao.value);
+          if (problema) { aviso(problema, 'erro'); f.senha.focus(); return; }
+          ocupado(botao, provaSenha(Estado.usuario.email, f.senha.value).then((nova) => chamar('trocarSenha', { nova })))
+            .then((d) => { Estado.token = d.token; gravarSessao(d.token); aviso('Nova senha definida.', 'sucesso'); iniciarApp(true); }).catch(falhou);
+        });
+        area.appendChild(form);
+      }
+    }
+    trocar(aba);
+    app.appendChild(h('div', { class: 'tela-login' },
+      h('a', { class: 'pular', href: '#formulario-login', onclick: (e) => { e.preventDefault(); const c = $('formulario-login'); c.focus(); } }, 'Pular para o conteúdo'),
+      h('div', { class: 'faixa', 'aria-hidden': 'true' }),
+      h('div', { class: 'corpo' },
+        h('section', { class: 'apresentacao escuro', 'aria-label': 'Apresentação' }, logoNegativa(),
+          h('span', { class: 'eyebrow', text: 'SECAP · Prefeitura de Goiânia' }),
+          h('h1', { text: 'Monitoramento da Rede de Captação' }),
+          h('p', { text: 'Cadastro, acompanhamento e monitoramento dos instrumentos de captação de recursos: contratos de repasse, convênios, financiamentos, emendas, fundo a fundo e termos de compromisso.' }),
+          window.MODO_PROTOTIPO ? h('p', { class: 'pequeno', text: 'Versão offline (protótipo): os dados ficam neste navegador.' }) : null),
+        h('main', { class: 'formulario', id: 'formulario-login', tabindex: '-1' },
+          h('div', { class: 'caixa' },
+            h('div', { class: 'linha entre' }, h('h2', { text: 'Acesso ao sistema' }), botaoContraste()),
+            mensagem ? h('div', { class: 'alerta ' + (tipo === 'sucesso' ? 'sucesso' : 'atencao'), role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: tipo === 'sucesso' ? '✓' : '!' }), h('div', { text: mensagem })) : null,
+            abas, area)))));
+  }
+
+  /* =========================================================================
+   *  Área logada: cabeçalho, navegação, rodapé e rotas
+   * ====================================================================== */
+  function iniciarApp(aposLogin) {
+    Carga.mostrar(aposLogin ? 'Abrindo sua sessão…' : 'Carregando o sistema…');
+    Carga.etapa(null, 35);
+    chamar('iniciar').then((d) => {
+      Estado.usuario = d.usuario;
+      if (d.trocarSenha) { renderEntrada(null, 'trocar'); return; }
+      Estado.modulos = d.modulos;
+      Estado.app = d.app;
+      Carga.etapa('Montando as telas…', 70);
+      renderShell();
+      Carga.concluir();
+    }).catch((r) => { Carga.esconder(); if (r.codigo !== 'sessao') renderEntrada(r.erro); });
+  }
+
+  const ROTAS = [
+    { id: 'registros', texto: 'Registros', titulo: 'Registros', tela: telaRegistros },
+    { id: 'monitoramento', texto: 'Monitoramento', titulo: 'Monitoramento', tela: telaMonitoramento },
+    { id: 'importar', texto: 'Importar planilha', titulo: 'Importar planilha', tela: telaImportar, visivel: () => pode('IMPORTACAO') },
+    { id: 'relatorios', texto: 'Relatórios', titulo: 'Relatórios', tela: telaRelatorios },
+    { id: 'auditoria', texto: 'Auditoria', titulo: 'Auditoria', tela: telaAuditoria, restrito: true },          // ao lado de "Relatórios"
+    { id: 'usuarios', texto: 'Usuários e perfis', titulo: 'Usuários e perfis', tela: telaUsuarios, restrito: true },
+    { id: 'campos', texto: 'Campos da base', titulo: 'Campos da base', tela: telaCampos, restrito: true }
+  ];
+  function rotaVisivel(r) { return r.restrito ? Estado.usuario.admin : (r.visivel ? r.visivel() : true); }
+
+  function renderShell() {
+    const u = Estado.usuario;
+    const app = limparEl($('app'));
+    app.appendChild(h('a', { class: 'pular', href: '#conteudo', onclick: (e) => { e.preventDefault(); const m = $('conteudo'); m.focus(); m.scrollIntoView(); } }, 'Pular para o conteúdo'));
+    app.appendChild(h('header', { class: 'topo' },
+      h('div', { class: 'faixa', 'aria-hidden': 'true' }),
+      h('div', { class: 'topo-interno' },
+        h('a', { class: 'marca', href: '#registros', title: 'Página inicial' }, logos(),
+          h('span', { class: 'marca-texto' }, h('strong', { text: 'Monitoramento da Rede de Captação' }), h('small', { text: 'Prefeitura de Goiânia · SECAP' }))),
+        h('div', { class: 'usuario', role: 'group', 'aria-label': 'Usuário e preferências' },
+          h('div', { class: 'quem' }, h('strong', { text: u.nome }), h('span', { class: 'chip-perfil', text: ROTULO_PERFIL[u.perfil] || u.perfil })),
+          botaoContraste(),
+          h('button', { type: 'button', class: 'btn-icone', text: u.temSenha === false ? 'Definir senha' : 'Minha senha', onclick: modalSenha }),
+          h('button', { type: 'button', class: 'btn-icone', text: 'Sair', onclick: sair })))));
+    if (window.MODO_PROTOTIPO) app.appendChild(h('div', { class: 'faixa-offline', text: 'Versão offline · os dados ficam somente neste navegador.' }));
+    const nav = h('nav', { class: 'nav', 'aria-label': 'Navegação principal' }, h('div', { class: 'container' }, h('ul', { id: 'nav-itens' },
+      ROTAS.filter(rotaVisivel).map((r) => h('li', null, h('a', { href: '#' + r.id, 'data-rota': r.id }, r.texto, r.restrito ? h('span', { class: 'restrito', text: 'admin' }) : null)))),
+    // identificação compacta, sempre visível com a barra fixa: sistema, usuário e perfil
+    h('div', { class: 'ident', title: u.nome }, h('span', { class: 'sr', text: 'Usuário: ' + u.nome + '. Perfil: ' }),
+      h('span', { class: 'chip-perfil', text: ROTULO_PERFIL[u.perfil] || u.perfil }))));
+    app.appendChild(nav);
+    const marcarFixa = () => { const fixa = nav.getBoundingClientRect().top <= 0 && window.pageYOffset > 0; nav.classList.toggle('fixa', fixa); };
+    window.addEventListener('scroll', marcarFixa, { passive: true });
+    app.appendChild(h('main', { id: 'conteudo', tabindex: '-1' }, h('div', { class: 'container', id: 'pagina' })));
+    app.appendChild(h('footer', { class: 'rodape escuro' }, h('div', { class: 'container' },
+      logoNegativa(),
+      h('div', null, h('strong', { text: 'Prefeitura de Goiânia' }), h('p', { text: 'Secretaria Municipal de Articulação Institucional e Captação (SECAP)' })),
+      h('p', { class: 'pequeno', text: 'Versão ' + ((Estado.app && Estado.app.versao) || '') + ' · ' + (window.MODO_PROTOTIPO ? 'offline' : 'Google Apps Script') }))));
+    instalarVoltarTopo();
+    window.onbeforeunload = (e) => { if (Estado.sujo) { e.preventDefault(); e.returnValue = ''; return ''; } return undefined; };
+    Rota.iniciar(aoMudarEndereco).then(() => {
+      if (!Rota.hash() || Rota.hash() === '#') Rota.substituir('#registros');
+      rotear();
+    });
+  }
+
+  function sair() {
+    const executar = () => chamar('sair').catch(() => null).then(() => { Estado.token = ''; Estado.sujo = false; gravarSessao(''); Rota.substituir(''); renderEntrada(); });
+    if (Estado.sujo) confirmar('Sair sem salvar?', h('p', { text: 'Há alterações não salvas no monitoramento. Se sair agora, elas serão perdidas.' }), 'Sair sem salvar', 'perigo-solido').then((s) => { if (s) executar(); });
+    else executar();
+  }
+
+  function rotaDoEndereco() { return (Rota.hash() || '#registros').slice(1).split('/'); }
+  /**
+   * Mudança de endereço vinda de fora (Voltar/Avançar, link digitado). Com alterações não salvas no monitoramento,
+   * o endereço anterior é restaurado sem novo evento e a pessoa decide se descarta as alterações.
+   */
+  function aoMudarEndereco() {
+    if (Estado.sujo && Rota.hash() !== Estado.hashAtual) {
+      const destino = Rota.hash();
+      Rota.substituir(Estado.hashAtual || '#registros');
+      if (Estado.confirmandoSaida) return;
+      Estado.confirmandoSaida = true;
+      confirmar('Descartar alterações?', h('p', { text: 'Há alterações não salvas no monitoramento. Deseja sair desta página e perdê-las?' }), 'Descartar e sair', 'perigo-solido')
+        .then((s) => { Estado.confirmandoSaida = false; if (s) { Estado.sujo = false; Rota.ir(destino); } });
+      return;
+    }
+    rotear();
+  }
+
+  function rotear() {
+    if (!Estado.usuario) return;
+    const partes = rotaDoEndereco();
+    let rota = ROTAS.find((r) => r.id === partes[0]) || ROTAS[0];
+    Estado.hashAtual = Rota.hash() || '#registros';
+    document.querySelectorAll('[data-rota]').forEach((a) => { if (a.getAttribute('data-rota') === rota.id) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    const pg = limparEl($('pagina'));
+    Estado.rota = rota.id;
+    document.title = rota.titulo + ' · Monitoramento da Rede de Captação · SECAP';
+    if (!rotaVisivel(rota)) {
+      pg.appendChild(estadoVazio('restrito', 'Acesso restrito', 'Seu perfil não tem acesso a esta área. Se precisar dela, solicite a um administrador da SECAP.',
+        h('a', { class: 'btn', href: '#registros', text: 'Ir para Registros' })));
+      return;
+    }
+    try { rota.tela(pg, partes.slice(1)); }
+    catch (e) { console.error(e); pg.appendChild(estadoVazio('falha', 'Não foi possível exibir a página', e.message, h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: rotear }))); }
+    window.scrollTo(0, 0);
+    const btn = $('btn-topo'); if (btn) btn.hidden = true;
+  }
+  function focarTitulo() { const t = document.querySelector('#pagina h1'); if (t) { t.tabIndex = -1; try { t.focus({ preventScroll: true }); } catch (e) { t.focus(); } } }
+  function cabecalho(titulo, sub, acoes, migalhas) {
+    return h('div', { class: 'cab-pagina' }, h('div', null,
+      migalhas ? h('nav', { class: 'migalhas', 'aria-label': 'Caminho' }, migalhas) : null,
+      h('h1', { text: titulo }), sub ? h('p', { class: 'sub', text: sub }) : null), acoes ? h('div', { class: 'acoes' }, acoes) : null);
+  }
+
+  /** Alterar a própria senha — ou definir a primeira, para quem só entrava com a conta Google. */
+  function modalSenha() {
+    const temSenha = !!(Estado.usuario && Estado.usuario.temSenha);
+    const atual = h('input', { type: 'password', autocomplete: 'current-password' }), nova = h('input', { type: 'password', autocomplete: 'new-password' }), conf = h('input', { type: 'password', autocomplete: 'new-password' });
+    const email = Estado.usuario.email;
+    modal(temSenha ? 'Alterar minha senha' : 'Definir uma senha', h('div', { class: 'pilha' },
+      temSenha ? null : h('p', { class: 'pequeno', text: 'Sua conta ainda não tem senha (você entra com a conta Google). Defina uma para entrar também com e-mail e senha.' }),
+      temSenha ? campo('Senha atual', atual, { obrigatorio: true }) : null,
+      campo('Nova senha', nova, { obrigatorio: true, ajuda: AJUDA_SENHA }), campo('Confirme a nova senha', conf, { obrigatorio: true }),
+      temSenha ? h('p', { class: 'pequeno mudo', text: 'Esqueceu a senha atual? Saia e use "Esqueci minha senha" na tela de entrada.' }) : null), [
+      { texto: 'Cancelar' },
+      { texto: temSenha ? 'Alterar senha' : 'Definir senha', classe: 'primario', acao: (f, b) => {
+        const problema = problemaNovaSenha(nova.value, conf.value);
+        if (problema) { aviso(problema, 'erro'); nova.focus(); return; }
+        if (temSenha && !atual.value) { aviso('Informe a senha atual.', 'erro'); atual.focus(); return; }
+        if (temSenha && atual.value === nova.value) { aviso('A nova senha precisa ser diferente da atual.', 'erro'); nova.focus(); return; }
+        ocupado(b, Promise.all([temSenha ? provaSenha(email, atual.value) : Promise.resolve(''), provaSenha(email, nova.value)])
+          .then(([pa, pn]) => chamar('trocarSenha', { atual: pa, nova: pn })))
+          .then((d) => { Estado.token = d.token; gravarSessao(d.token); Estado.usuario.temSenha = true; f(); aviso(temSenha ? 'Senha alterada. As outras sessões abertas foram encerradas.' : 'Senha definida.', 'sucesso'); })
+          .catch(falhou);
+      } }
+    ]);
+  }
+
+  /* =========================================================================
+   *  Registros: lista, filtros, ficha, edição, exclusão
+   * ====================================================================== */
+  const COLUNAS_LISTA = ['ordem', 'instrumento', 'gestor', 'tipo_instrumento', 'apelido', 'macroetapa', 'fim_vigencia', 'valor_global', 'risco', 'monitoramento'];
+
+  function telaRegistros(pg) {
+    const f = Estado.filtros.registros;
+    const filtrosEl = h('section', { class: 'cartao', 'aria-label': 'Filtros' }), area = h('div', { 'aria-live': 'polite' });
+    adicionar(pg, [cabecalho('Instrumentos de captação', 'Cadastro operacional da Rede de Captação. Filtre por órgão e pelo período de atualização para localizar quem atualizou cada informação.',
+      pode('CADASTRO') ? h('button', { type: 'button', class: 'btn destaque', text: '+ Novo registro', onclick: () => formRegistro(null) }) : null), filtrosEl, area]);
+    area.appendChild(carregandoEl('Carregando registros…'));
+    function carregar() {
+      chamar('listarRegistros', f).then((d) => { Estado.ultimaLista = d; desenharFiltros(d); desenharLista(d); })
+        .catch((r) => { falhou(r); limparEl(area).appendChild(estadoVazio('falha', 'Não foi possível carregar os registros', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: carregar }))); });
+    }
+    function desenharFiltros(d) {
+      limparEl(filtrosEl);
+      const orgao = selecao(d.orgaos, f.orgao, { vazio: 'Todos os órgãos' });
+      const de = h('input', { type: 'date', value: f.de || '' }), ate = h('input', { type: 'date', value: f.ate || '' });
+      const resp = selecao(d.responsaveis.map((r) => ({ v: r.email, t: r.nome })), f.responsavel, { vazio: 'Qualquer responsável' });
+      const etapa = selecao(d.macroetapas, f.macroetapa, { vazio: 'Todas as macroetapas' });
+      const texto = h('input', { type: 'search', value: f.texto || '', placeholder: 'Instrumento, objeto, SEI…' });
+      const aplicar = () => { Object.assign(f, { orgao: orgao.value, de: de.value, ate: ate.value, responsavel: resp.value, macroetapa: etapa.value, texto: texto.value.trim() }); Estado.paginas.registros = null; carregar(); };
+      [orgao, de, ate, resp, etapa].forEach((x) => x.addEventListener('change', aplicar));
+      texto.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicar(); } });
+      const nomeResp = (d.responsaveis.find((r) => r.email === f.responsavel) || {}).nome;
+      adicionar(filtrosEl, [
+        h('h2', { class: 'sr', text: 'Filtros' }),
+        h('div', { class: 'grade' },
+          h('div', { class: 'c3' }, campo('Órgão (gestor do contrato)', orgao)),
+          h('div', { class: 'c2' }, campo('Atualizado de', de)), h('div', { class: 'c2' }, campo('até', ate)),
+          h('div', { class: 'c3' }, campo('Responsável pela atualização', resp)),
+          h('div', { class: 'c2' }, campo('Macroetapa', etapa)),
+          h('div', { class: 'c9' }, campo('Buscar', texto, { ajuda: 'Busca em todos os campos ativos do registro. Pressione Enter para aplicar.' })),
+          h('div', { class: 'c3 acoes', style: 'align-self:end' }, h('button', { type: 'button', class: 'btn institucional', text: 'Filtrar', onclick: aplicar }),
+            Estado.usuario.admin ? h('label', { class: 'check pequeno' }, h('input', { type: 'checkbox', checked: !!f.excluidos, onchange: (e) => { f.excluidos = e.target.checked; carregar(); } }), 'Ver excluídos') : null)),
+        chipsFiltros([
+          { chave: 'orgao', rotulo: 'Órgão', valor: f.orgao, texto: f.orgao },
+          { chave: 'de', rotulo: 'Atualizado de', valor: f.de, texto: isoParaBr(f.de) }, { chave: 'ate', rotulo: 'até', valor: f.ate, texto: isoParaBr(f.ate) },
+          { chave: 'responsavel', rotulo: 'Responsável', valor: f.responsavel, texto: nomeResp || f.responsavel },
+          { chave: 'macroetapa', rotulo: 'Macroetapa', valor: f.macroetapa, texto: f.macroetapa }, { chave: 'texto', rotulo: 'Busca', valor: f.texto, texto: '"' + f.texto + '"' },
+          { chave: 'excluidos', rotulo: 'Exibindo', valor: f.excluidos, texto: 'excluídos' }
+        ], (k) => { delete f[k]; carregar(); }, () => { Object.keys(f).forEach((k) => delete f[k]); carregar(); aviso('Filtros removidos. A lista mostra todos os registros.'); })]);
+    }
+    function desenharLista(d) {
+      limparEl(area);
+      const campos = COLUNAS_LISTA.map((k) => d.campos.find((x) => x.chave === k)).filter(Boolean);
+      const temFiltro = Object.keys(f).some((k) => f[k]);
+      area.appendChild(h('div', { class: 'linha entre', style: 'margin-bottom:12px' },
+        h('h2', { text: (f.excluidos ? 'Registros excluídos' : 'Registros') + ' (' + d.total + ')' })));
+      if (!d.registros.length) {
+        area.appendChild(h('div', { class: 'cartao' }, temFiltro
+          ? estadoVazio('filtro', 'Nenhum registro com esses filtros', 'Revise ou remova os filtros aplicados para ver mais resultados.', h('button', { type: 'button', class: 'btn', text: 'Limpar filtros', onclick: () => { Object.keys(f).forEach((k) => delete f[k]); carregar(); } }))
+          : estadoVazio('vazio', 'Ainda não há registros', 'Cadastre o primeiro instrumento de captação ou importe uma planilha.', d.podeCriar ? h('button', { type: 'button', class: 'btn primario', text: '+ Novo registro', onclick: () => formRegistro(null) }) : null)));
+        return;
+      }
+      const redesenhar = () => desenharLista(d);
+      const pag = paginar('registros', d.registros.length, redesenhar, [25, 50, 100]);
+      const corpo = h('tbody', null, d.registros.slice(pag.ini, pag.fim).map((r) => h('tr', { class: 'clicavel', onclick: () => abrirRegistro(r.id) },
+        campos.map((cp, i) => {
+          const e = r.exib[cp.chave] || { texto: '' };
+          const conteudo = cp.chave === 'risco' ? seloRisco(e.texto) : ni(e.texto);
+          const celula = i === 1
+            ? h('td', null, h('button', { type: 'button', class: 'btn link', style: 'padding:0;min-height:0;text-align:left;white-space:normal', onclick: (ev) => { ev.stopPropagation(); abrirRegistro(r.id); } }, conteudo, h('span', { class: 'sr', text: ' — abrir ficha do registro' })))
+            : h('td', { class: cp.tipo === 'moeda' ? 'num' : '' }, conteudo);
+          if (e.aviso) celula.appendChild(h('span', { class: 'aviso-dado', title: e.aviso + (e.original ? ' — original: ' + e.original : '') }, ' ⚠', h('span', { class: 'sr', text: ' ' + e.aviso })));
+          return celula;
+        }),
+        h('td', { class: 'nowrap pequeno', text: fmtDataHora(r.atualizadoEm) }),
+        h('td', { class: 'pequeno', text: r.atualizadoPorNome }))));
+      area.appendChild(h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Tabela de registros' }, h('table', null,
+        h('caption', { class: 'sr', text: 'Registros da Rede de Captação' }),
+        h('thead', null, h('tr', null, campos.map((cp) => h('th', { scope: 'col', class: cp.tipo === 'moeda' ? 'num' : '', text: cp.rotulo })), h('th', { scope: 'col', text: 'Atualizado em' }), h('th', { scope: 'col', text: 'Atualizado por' }))),
+        corpo), pag.el));
+      area.appendChild(h('p', { class: 'pequeno mudo', style: 'margin-top:12px', text: '⚠ indica dado em formato fora do padrão: o sistema mostra a forma normalizada e preserva o original. RISCO é calculado pelo fim da vigência (menos de 60 dias = Em Risco).' }));
+    }
+    carregar();
+    focarTitulo();
+  }
+
+  function recarregarTela() { rotear(); }
+
+  function abrirRegistro(id) {
+    chamar('obterRegistro', { id }).then((d) => {
+      const v = (k) => (d.campos.find((c) => c.chave === k) || {}).valor || '';
+      const titulo = [v('ordem') ? 'Nº ' + v('ordem') : '', v('apelido') || v('instrumento')].filter(Boolean).join(' · ') || 'Registro';
+      const ficha = h('div', { class: 'ficha' }, d.campos.map((c) => h('div', { class: 'item' + (c.tipo === 'texto_longo' ? ' largo' : '') },
+        h('div', { class: 'rotulo', text: c.rotulo }),
+        h('div', { class: 'valor' }, c.chave === 'risco' ? seloRisco(c.exib.texto) : ni(c.exib.texto)),
+        c.exib.original ? h('div', { class: 'original', text: 'Original gravado: "' + c.exib.original + '"' }) : null,
+        c.exib.aviso ? h('div', { class: 'aviso-dado', text: '⚠ ' + c.exib.aviso }) : null,
+        h('div', { class: 'resp' }, c.tipo === 'calculado' ? 'Calculado automaticamente' : (c.responsavel
+          ? 'Atualizado por ' + c.responsavel.nome + ' em ' + fmtDataHora(c.responsavel.dataHora) + (Estado.usuario.admin ? ' (' + c.responsavel.auditoria + ')' : '')
+          : 'Sem atualização registrada')))));
+      const botoes = [];
+      if (d.podeExcluir) botoes.push({ texto: 'Excluir', classe: 'perigo', acao: (f) => { f(); excluirRegistro(d, titulo); } });
+      if (Estado.usuario.admin) botoes.push({ texto: 'Histórico na auditoria', acao: (f) => { f(); Estado.filtrosAuditoria = null; Estado.filtros.auditoria = { entidadeId: d.id, rotuloEntidade: titulo }; navegar('#auditoria'); } });
+      if (d.situacao === 'Ativo') botoes.push({ texto: 'Monitoramento', acao: (f) => { f(); abrirMonitoramentoDoProjeto(d.id); } });
+      if (d.editaveis.length) botoes.push({ texto: 'Editar', classe: 'primario', acao: (f) => { f(); formRegistro(d); } });
+      botoes.push({ texto: 'Fechar' });
+      modal(titulo, [
+        d.situacao !== 'Ativo' ? h('div', { class: 'alerta erro' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '×' }), h('div', { text: 'Registro excluído. Para restaurá-lo, reverta a exclusão na Auditoria.' })) : null,
+        h('p', { class: 'pequeno mudo', style: 'margin-bottom:8px' }, 'Criado em ' + fmtDataHora(d.criadoEm) + ' por ' + d.criadoPor + ' · última atualização em ' + fmtDataHora(d.atualizadoEm) + ' por ' + d.atualizadoPor),
+        d.editaveis.length && d.editaveis.length < d.campos.filter((c) => c.tipo !== 'calculado').length
+          ? h('p', { class: 'pequeno mudo', text: 'Você pode editar ' + d.editaveis.length + ' campo(s) deste registro, conforme os módulos e órgãos do seu perfil.' }) : null,
+        ficha], botoes, { largo: true });
+    }).catch(falhou);
+  }
+
+  function inputDoCampo(c, valor, editavel, orgaos) {
+    let el;
+    const opcoes = c.opcoes || [];
+    if (c.tipo === 'texto_longo') el = h('textarea', { rows: 3 });
+    else if (c.tipo === 'simnao' || c.tipo === 'lista_controlada') {
+      el = h('select', null, h('option', { value: '', text: '(vazio)' }));
+      const lista = c.tipo === 'simnao' ? ['Sim', 'Não'] : opcoes;
+      lista.forEach((o) => el.appendChild(h('option', { value: o, text: o })));
+      // valor gravado fora do padrão, mas reconhecido (ex.: "03- Contratação"): mostra a forma normalizada.
+      // Como só os campos alterados são enviados, o original não é sobrescrito se o usuário não mexer.
+      const normal = c.exib && lista.indexOf(c.exib.texto) !== -1 ? c.exib.texto : '';
+      if (valor && lista.indexOf(valor) === -1) {
+        if (normal) valor = normal;
+        else el.appendChild(h('option', { value: valor, text: valor + '  (valor atual, fora do padrão)' }));
+      }
+    } else {
+      el = h('input', { type: 'text' });
+      if (c.tipo === 'data') el.placeholder = 'dd/mm/aaaa';
+      if (c.tipo === 'moeda') { el.placeholder = 'R$ 0.000,00'; el.inputMode = 'decimal'; }
+      if (c.tipo === 'inteiro') el.inputMode = 'numeric';
+      const sugestoes = c.tipo === 'lista_sugerida' ? opcoes : (c.chave === 'gestor' ? orgaos : null);
+      if (sugestoes) {
+        const idLista = uid('dl');
+        el.setAttribute('list', idLista);
+        el._datalist = h('datalist', { id: idLista }, sugestoes.map((o) => h('option', { value: o })));
+      }
+    }
+    el.value = valor || '';
+    el._inicial = el.value;          // para enviar somente o que o usuário alterou
+    if (!editavel) el.disabled = true;
+    return el;
+  }
+
+  function resumoMensagens(mensagens, nivel, aoClicar) {
+    if (!mensagens || !mensagens.length) return null;
+    return h('div', { class: 'alerta ' + (nivel === 'erro' ? 'erro' : 'atencao'), role: nivel === 'erro' ? 'alert' : 'status', tabindex: '-1' },
+      h('span', { class: 'ic', 'aria-hidden': 'true', text: nivel === 'erro' ? '×' : '!' }),
+      h('div', null, h('strong', { text: nivel === 'erro' ? 'Corrija os itens abaixo para continuar:' : 'Críticas encontradas (é possível continuar se você confirmar):' }),
+        h('ul', null, mensagens.map((m) => h('li', null, selo(m.nivel === 'erro' ? 'erro' : 'alerta', m.nivel === 'erro' ? 'erro' : 'atencao'), ' ',
+          m.etapaNome ? h('span', { text: m.etapaNome + ' · ' }) : null,
+          m.linha ? h('span', { text: 'linha ' + m.linha + ' · ' }) : null,
+          m.campo ? (aoClicar && m.chave ? h('a', { href: '#', onclick: (e) => { e.preventDefault(); aoClicar(m); } }, m.campo) : h('strong', { text: m.campo })) : null,
+          m.campo ? ': ' : '', m.mensagem)))));
+  }
+
+  /** Formulário de criação (d = null) ou edição (d = ficha do registro). */
+  function formRegistro(d) {
+    const lista = Estado.ultimaLista;
+    const campos = d ? d.campos : (lista ? lista.campos : []);
+    const orgaos = lista ? lista.orgaos : [];
+    const editaveis = d ? d.editaveis : campos.filter((c) => c.tipo !== 'calculado' && pode(c.modulo)).map((c) => c.chave);
+    const inputs = {};
+    const msgs = h('div');
+    const grade = h('div', { class: 'form-grade' }, campos.map((c) => {
+      const valor = d ? c.valor : '';
+      const ed = editaveis.indexOf(c.chave) !== -1;
+      const el = c.tipo === 'calculado' ? h('input', { type: 'text', value: d ? c.exib.texto : '(calculado ao salvar)', disabled: true }) : inputDoCampo(c, valor, ed, orgaos);
+      if (c.tipo !== 'calculado' && ed) inputs[c.chave] = el;
+      const extra = c.tipo === 'calculado' ? h('span', { class: 'cadeado', text: '  (calculado)' })
+        : (!ed ? h('span', { class: 'cadeado' }, '  🔒 ', h('span', { text: Estado.modulos[c.modulo] || c.modulo })) : null);
+      return campo(c.rotulo, el, { obrigatorio: c.obrigatorio, extra, classe: c.tipo === 'texto_longo' ? 'largo' : '', depois: el._datalist || null, chave: c.chave });
+    }));
+    let confirmarAlertas = false;
+    const m = modal(d ? 'Editar registro' : 'Novo registro', [h('p', { class: 'pequeno mudo', style: 'margin-bottom:12px', text: 'Campos com * são obrigatórios. Somente os campos alterados são gravados.' }), msgs, grade], [
+      { texto: 'Cancelar' },
+      { texto: 'Salvar', classe: 'primario', acao: salvar }
+    ], { largo: true, semFecharFora: true });
+    const botaoSalvar = m.rodape.lastChild;
+    function marcar(mensagens) {
+      grade.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+      grade.querySelectorAll('.erro-campo').forEach((x) => { x.hidden = true; x.textContent = ''; });
+      mensagens.filter((x) => x.nivel === 'erro').forEach((x) => {
+        const bloco = grade.querySelector('[data-campo="' + x.chave + '"]'); if (!bloco) return;
+        const ctl = bloco.querySelector('input,select,textarea'), er = bloco.querySelector('.erro-campo');
+        if (ctl) ctl.setAttribute('aria-invalid', 'true'); if (er) { er.hidden = false; er.textContent = x.mensagem; }
+      });
+    }
+    function irPara(msg) { const b = grade.querySelector('[data-campo="' + msg.chave + '"] input, [data-campo="' + msg.chave + '"] select, [data-campo="' + msg.chave + '"] textarea'); if (b) b.focus(); }
+    function salvar(fechar, botao) {
+      const valores = {};
+      Object.keys(inputs).forEach((k) => { if (inputs[k].value !== inputs[k]._inicial) valores[k] = inputs[k].value; });
+      if (d && !Object.keys(valores).length) { aviso('Nenhum valor foi alterado.'); return; }
+      ocupado(botao, chamar('salvarRegistro', { id: d ? d.id : null, valores, confirmar: confirmarAlertas })).then((r) => {
+        limparEl(msgs);
+        if (r.bloqueado) { const s = resumoMensagens(r.mensagens, 'erro', irPara); msgs.appendChild(s); marcar(r.mensagens); confirmarAlertas = false; botaoSalvar.textContent = 'Salvar'; s.focus(); return; }
+        if (r.precisaConfirmar) {
+          const s = resumoMensagens(r.mensagens, 'alerta', irPara); msgs.appendChild(s); marcar([]);
+          confirmarAlertas = true;
+          botaoSalvar.textContent = 'Confirmar e salvar com as críticas';
+          s.focus();
+          return;
+        }
+        fechar();
+        aviso(d ? 'Registro atualizado.' : 'Registro criado.', 'sucesso');
+        recarregarTela();
+        abrirRegistro(r.id);
+      }).catch(falhou);
+    }
+    // qualquer alteração depois do aviso exige nova validação
+    grade.addEventListener('input', () => { if (confirmarAlertas) { confirmarAlertas = false; botaoSalvar.textContent = 'Salvar'; } });
+  }
+
+  function excluirRegistro(d, titulo) {
+    pedirMotivo('Excluir registro', h('p', null, 'O registro ', h('strong', { text: titulo }), ' sairá das listas. Os dados são preservados e a exclusão pode ser revertida por um administrador na Auditoria.'),
+      'Excluir registro', (motivo) => chamar('excluirRegistro', { id: d.id, motivo }).then(() => { aviso('Registro excluído.', 'sucesso'); recarregarTela(); }));
+  }
+
+  /* =========================================================================
+   *  Monitoramento: lista, abertura e formulário em 4 etapas
+   * ====================================================================== */
+  function abrirMonitoramentoDoProjeto(registroId) {
+    chamar('opcoesMonitoramento').then((op) => {
+      const p = op.projetos.find((x) => x.id === registroId);
+      if (p && p.monitoramentoId) { navegar('#monitoramento/' + p.monitoramentoId + '/reporte'); return; }
+      Estado.novoMonitoramento = { registroId, orgao: p ? p.orgao : '' };
+      navegar('#monitoramento/novo');
+    }).catch(falhou);
+  }
+
+  function telaMonitoramento(pg, args) {
+    if (args[0] === 'novo') return telaNovoMonitoramento(pg);
+    if (args[0]) return telaFormMonitoramento(pg, args[0], args[1] || 'reporte');
+    const f = Estado.filtros.monitoramento;
+    const filtrosEl = h('section', { class: 'cartao', 'aria-label': 'Filtros' }), area = h('div', { 'aria-live': 'polite' });
+    adicionar(pg, [cabecalho('Monitoramento', 'Acompanhamento dos projetos em quatro etapas: Reporte de Situação, Execução Física, Execução Financeira e Entrega PPA.',
+      pode('MONITORAMENTO') ? h('a', { class: 'btn destaque', href: '#monitoramento/novo', onclick: () => { Estado.novoMonitoramento = null; } }, '+ Novo monitoramento') : null), filtrosEl, area]);
+    area.appendChild(carregandoEl('Carregando monitoramentos…'));
+    function carregar() {
+      chamar('listarMonitoramentos', f).then((d) => { desenharFiltros(d); desenhar(d); })
+        .catch((r) => { falhou(r); limparEl(area).appendChild(estadoVazio('falha', 'Não foi possível carregar os monitoramentos', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: carregar }))); });
+    }
+    function desenharFiltros(d) {
+      limparEl(filtrosEl);
+      const orgao = selecao(d.orgaos, f.orgao, { vazio: 'Todos os órgãos' }), status = selecao(d.status, f.status, { vazio: 'Todos os status' });
+      const texto = h('input', { type: 'search', value: f.texto || '', placeholder: 'Projeto, instrumento, objeto…' });
+      const aplicar = () => { Object.assign(f, { orgao: orgao.value, status: status.value, texto: texto.value.trim() }); Estado.paginas.monitoramento = null; carregar(); };
+      [orgao, status].forEach((x) => x.addEventListener('change', aplicar));
+      texto.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicar(); } });
+      adicionar(filtrosEl, [h('h2', { class: 'sr', text: 'Filtros' }), h('div', { class: 'grade' },
+        h('div', { class: 'c3' }, campo('Órgão', orgao)), h('div', { class: 'c3' }, campo('Status', status)),
+        h('div', { class: 'c4' }, campo('Buscar', texto, { ajuda: 'Pressione Enter para aplicar.' })),
+        h('div', { class: 'c2', style: 'align-self:end' }, h('button', { type: 'button', class: 'btn institucional', text: 'Filtrar', onclick: aplicar }))),
+      chipsFiltros([{ chave: 'orgao', rotulo: 'Órgão', valor: f.orgao, texto: f.orgao }, { chave: 'status', rotulo: 'Status', valor: f.status, texto: f.status },
+        { chave: 'texto', rotulo: 'Busca', valor: f.texto, texto: '"' + f.texto + '"' }], (k) => { delete f[k]; carregar(); },
+      () => { Object.keys(f).forEach((k) => delete f[k]); carregar(); aviso('Filtros removidos.'); })]);
+    }
+    function desenhar(d) {
+      limparEl(area);
+      area.appendChild(h('h2', { style: 'margin-bottom:12px', text: 'Monitoramentos (' + d.total + ')' }));
+      if (!d.monitoramentos.length) {
+        area.appendChild(h('div', { class: 'cartao' }, d.totalGeral
+          ? estadoVazio('filtro', 'Nenhum monitoramento com esses filtros', 'Revise ou remova os filtros aplicados.', h('button', { type: 'button', class: 'btn', text: 'Limpar filtros', onclick: () => { Object.keys(f).forEach((k) => delete f[k]); carregar(); } }))
+          : estadoVazio('vazio', 'Nenhum monitoramento aberto ainda', 'Abra o monitoramento de um projeto para registrar a situação, a execução física, a execução financeira e a entrega do PPA.',
+            d.podeCriar ? h('a', { class: 'btn destaque', href: '#monitoramento/novo' }, '+ Novo monitoramento') : null)));
+        return;
+      }
+      const pag = paginar('monitoramento', d.monitoramentos.length, () => desenhar(d), [10, 25, 50]);
+      area.appendChild(h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Tabela de monitoramentos' }, h('table', null,
+        h('caption', { class: 'sr', text: 'Monitoramentos' }),
+        h('thead', null, h('tr', null, ['Projeto', 'Órgão', 'Status', 'Etapas', 'Atualizado em', 'Atualizado por', 'Ações'].map((t) => h('th', { scope: 'col', text: t })))),
+        h('tbody', null, d.monitoramentos.slice(pag.ini, pag.fim).map((m) => h('tr', null,
+          h('td', null, h('a', { href: '#monitoramento/' + m.id + '/reporte', text: m.projeto })),
+          h('td', { text: m.orgao }), h('td', null, seloStatusMon(m.status)),
+          h('td', { class: 'pequeno' }, m.etapas.map((e) => h('div', null, e.numero + '. ' + e.nome + ': ' + (e.total ? e.preenchidos + '/' + e.total + ' campos' : e.preenchidos + ' ' + e.unidade) + (e.analise ? ' · análise: ' + e.analise : '')))),
+          h('td', { class: 'nowrap pequeno', text: fmtDataHora(m.atualizadoEm) }), h('td', { class: 'pequeno', text: m.atualizadoPorNome }),
+          h('td', { class: 'acoes-celula' }, h('a', { class: 'btn pequeno', href: '#monitoramento/' + m.id + '/reporte' }, m.permissoes.preencher ? 'Preencher' : m.permissoes.analisar ? 'Analisar' : 'Ver', h('span', { class: 'sr', text: ' — ' + m.projeto }))))))), pag.el));
+    }
+    carregar();
+    focarTitulo();
+  }
+
+  /** Abertura: cabeçalho comum (Status, Órgão, Projetos) antes de existir o monitoramento. */
+  function telaNovoMonitoramento(pg) {
+    const pre = Estado.novoMonitoramento || {};
+    adicionar(pg, [cabecalho('Novo monitoramento', 'Escolha o órgão e o projeto. Se o projeto já tiver um monitoramento aberto, ele será exibido.', null,
+      [h('a', { href: '#monitoramento', text: 'Monitoramento' }), h('span', { 'aria-hidden': 'true', text: '›' }), h('span', { 'aria-current': 'page', text: 'Novo' })])]);
+    if (!pode('MONITORAMENTO')) { pg.appendChild(h('div', { class: 'cartao' }, estadoVazio('restrito', 'Sem permissão para abrir monitoramentos', 'O módulo "Monitoramento (preenchimento das etapas)" não está liberado no seu perfil.', h('a', { class: 'btn', href: '#monitoramento', text: 'Voltar' })))); focarTitulo(); return; }
+    const box = h('section', { class: 'cartao', 'aria-labelledby': 'det-novo' }, carregandoEl());
+    pg.appendChild(box);
+    chamar('opcoesMonitoramento').then((op) => {
+      limparEl(box);
+      const status = h('input', { type: 'text', value: op.status.ELABORACAO, readonly: true });
+      const orgao = selecao(op.orgaos, pre.orgao || '', {});
+      const projeto = h('select');
+      function preencherProjetos() {
+        limparEl(projeto).appendChild(h('option', { value: '', text: 'Selecione…' }));
+        op.projetos.filter((p) => !orgao.value || p.orgao === orgao.value).forEach((p) => projeto.appendChild(h('option', { value: p.id, selected: p.id === pre.registroId, text: p.nome + (p.monitoramentoId ? ' (já monitorado)' : '') })));
+      }
+      orgao.addEventListener('change', () => { pre.registroId = ''; preencherProjetos(); });
+      preencherProjetos();
+      const botao = h('button', { type: 'button', class: 'btn primario', text: 'Abrir monitoramento' });
+      botao.addEventListener('click', () => {
+        if (!projeto.value) { aviso('Selecione o projeto.', 'erro'); projeto.focus(); return; }
+        ocupado(botao, chamar('criarMonitoramento', { registroId: projeto.value })).then((r) => {
+          aviso(r.existente ? 'Este projeto já tinha um monitoramento: ele foi aberto.' : 'Monitoramento aberto.', 'sucesso');
+          Estado.novoMonitoramento = null; navegar('#monitoramento/' + r.id + '/reporte');
+        }).catch(falhou);
+      });
+      adicionar(box, [h('h2', { id: 'det-novo', text: 'Detalhes' }), h('div', { class: 'grade' },
+        h('div', { class: 'c4' }, campo('Status', status)), h('div', { class: 'c8' }, campo('Órgão', orgao, { obrigatorio: true })),
+        h('div', { class: 'c12' }, campo('Projetos', projeto, { obrigatorio: true, ajuda: 'Projetos da base de registros, conforme os órgãos do seu perfil.' }))),
+      h('div', { class: 'acoes direita', style: 'margin-top:16px' }, h('a', { class: 'btn', href: '#monitoramento', text: 'Voltar' }), botao)]);
+    }).catch((r) => { limparEl(box).appendChild(estadoVazio('falha', 'Não foi possível carregar os projetos', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: rotear }))); });
+    focarTitulo();
+  }
+
+  const PLACEHOLDERS = {
+    detalhes: 'Especifique com detalhe o status atual do projeto, destacando seu progresso, principais marcos concluídos desde o último monitoramento. Destaque se o projeto está dentro do cronograma, do orçamento e escopo.',
+    entraves: 'Liste os atuais riscos mais críticos ou previsões dos possíveis problemas e ameaças que poderão impedir o alcance do objetivo do projeto. Indique se há decisões que aguardam aprovação de partes interessadas.',
+    proximosPassos: 'Liste as principais tarefas ou entregas planejadas para o próximo período.',
+    observacoes: 'Outras informações importantes e relevantes que devem estar descritas no monitoramento do projeto.'
+  };
+
+  /** Formulário do monitoramento com as quatro etapas. */
+  function telaFormMonitoramento(pg, id, etapaInicial) {
+    const box = h('div', null, carregandoEl('Carregando monitoramento…'));
+    pg.appendChild(box);
+    chamar('obterMonitoramento', { id }).then((m) => montarFormMonitoramento(pg, m, etapaInicial))
+      .catch((r) => { limparEl(box).appendChild(h('div', { class: 'cartao' }, estadoVazio('falha', 'Não foi possível abrir o monitoramento', r.erro || '', h('a', { class: 'btn', href: '#monitoramento', text: 'Voltar à lista' })))); });
+  }
+
+  function montarFormMonitoramento(pg, m, etapaInicial) {
+    limparEl(pg);
+    Estado.sujo = false;
+    const F = JSON.parse(JSON.stringify(m.etapas));          // estado do formulário (etapas 1 a 3)
+    const A = JSON.parse(JSON.stringify(m.analises));        // estado da análise (rodapés)
+    const P = m.permissoes, OP = m.opcoes, LIM = m.limiteTexto;
+    const somenteLeitura = !P.preencher;
+    let etapa = m.etapasDef.some((e) => e.codigo === etapaInicial) ? etapaInicial : 'reporte';
+    let mensagens = [];
+    const sujar = () => { if (!somenteLeitura || P.analisar) Estado.sujo = true; };
+    const resumoEl = h('div', { tabindex: '-1' });
+
+    /* ----- barra de ações (Rascunho, Salvar + Enviar, Voltar, Ver Projeto, Excluir, Excluir Tudo) ----- */
+    function botaoAcao(texto, classe, permitido, motivo, acao) {
+      const b = h('button', { type: 'button', class: 'btn ' + classe, 'aria-disabled': permitido ? null : 'true', title: permitido ? null : motivo }, texto,
+        permitido ? null : h('span', { class: 'sr', text: ' (indisponível: ' + motivo + ')' }));
+      b.addEventListener('click', () => { if (!permitido) { aviso(motivo); return; } acao(b); });
+      return b;
+    }
+    const motivoPreencher = !m.situacao || m.situacao !== 'Ativo' ? 'monitoramento excluído'
+      : (m.status === 'Enviado para análise' || m.status === 'Aprovado') ? 'o monitoramento está "' + m.status + '"' : 'seu perfil não permite preencher este monitoramento';
+    const barra = h('div', { class: 'barra-acoes' }, h('div', { class: 'acoes direita' },
+      botaoAcao('Rascunho', 'institucional', P.preencher, motivoPreencher, (b) => salvar('rascunho', b)),
+      botaoAcao('Salvar + Enviar', 'primario', P.preencher, motivoPreencher, (b) => salvar('enviar', b)),
+      h('a', { class: 'btn', href: '#monitoramento', text: 'Voltar' }),
+      h('button', { type: 'button', class: 'btn', text: 'Ver Projeto', onclick: () => abrirRegistro(m.registroId) }),
+      botaoAcao('Excluir', 'perigo', P.preencher && etapa !== 'ppa', P.preencher ? 'a Entrega PPA não tem dados de preenchimento' : motivoPreencher, () => excluirEtapa()),
+      botaoAcao('Excluir Tudo', 'perigo-solido', P.excluir, m.status === 'Enviado para análise' || m.status === 'Aprovado' ? 'somente administradores excluem monitoramentos enviados ou aprovados' : 'seu perfil não permite excluir', () => excluirTudo())));
+
+    /* ----- cabeçalho comum: Status, Órgão, Projetos ----- */
+    const detalhes = h('section', { class: 'cartao', 'aria-labelledby': 'det-mon' },
+      h('div', { class: 'linha entre' }, h('h2', { id: 'det-mon', text: 'Detalhes' }), seloStatusMon(m.status)),
+      h('div', { class: 'grade' },
+        h('div', { class: 'c4' }, campo('Status', h('input', { type: 'text', value: m.status, readonly: true }))),
+        h('div', { class: 'c8' }, campo('Órgão', selecao([m.projeto.orgao], m.projeto.orgao, { desabilitado: true }))),
+        h('div', { class: 'c12' }, campo('Projetos', selecao([m.projeto.nome], m.projeto.nome, { desabilitado: true }),
+          { ajuda: 'Valor do repasse: ' + (m.projeto.valorRepasse || NI) + ' · fim da vigência: ' + (m.projeto.fimVigencia || NI) }))),
+      h('p', { class: 'pequeno mudo', style: 'margin-top:12px' }, 'Aberto em ' + fmtDataHora(m.criadoEm) + ' por ' + m.criadoPor + ' · última atualização em ' + fmtDataHora(m.atualizadoEm) + ' por ' + m.atualizadoPor +
+        (m.enviadoEm ? ' · enviado em ' + fmtDataHora(m.enviadoEm) + ' por ' + m.enviadoPor : '')),
+      somenteLeitura && !P.analisar ? h('div', { class: 'alerta info', style: 'margin:12px 0 0' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: 'i' }), h('div', { text: 'Somente leitura: ' + motivoPreencher + '.' })) : null,
+      P.analisar ? h('div', { class: 'alerta info', style: 'margin:12px 0 0' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: 'i' }), h('div', { text: 'Monitoramento enviado: registre a análise de cada etapa nos rodapés e conclua na Entrega PPA (Aprovado ou Devolvido para ajustes).' }))
+        : (m.status === 'Enviado para análise' ? h('div', { class: 'alerta atencao', style: 'margin:12px 0 0' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '!' }),
+          h('div', { text: 'Aguardando análise. Somente quem tem o módulo "Análise do monitoramento (parecer)", nos órgãos do seu perfil, registra o parecer.' })) : null));
+
+    /* ----- abas das etapas (tablist com setas) ----- */
+    const lista = h('div', { class: 'etapas', role: 'tablist', 'aria-label': 'Etapas do monitoramento' });
+    const painel = h('section', { role: 'tabpanel', tabindex: '-1', 'aria-live': 'off' });
+    function rotuloEtapa(e) {
+      const r = (m.resumo.find((x) => x.codigo === e.codigo) || {});
+      if (e.codigo === 'ppa') return A.ppa.status || 'análise final';
+      return (r.total ? r.preenchidos + '/' + r.total + ' campos' : (r.preenchidos || 0) + ' ' + (r.unidade || '')) + (r.analise ? ' · ' + r.analise : '');
+    }
+    function desenharAbas() {
+      limparEl(lista);
+      m.etapasDef.forEach((e, i) => {
+        const b = h('button', { type: 'button', role: 'tab', id: 'aba-' + e.codigo, 'aria-selected': e.codigo === etapa ? 'true' : 'false', 'aria-controls': 'painel-etapa', tabindex: e.codigo === etapa ? '0' : '-1' },
+          h('span', { class: 'num', 'aria-hidden': 'true', text: String(e.numero) }), h('span', null, e.nome, h('span', { class: 'det', text: rotuloEtapa(e) })));
+        b.addEventListener('click', () => trocarEtapa(e.codigo, true));
+        b.addEventListener('keydown', (ev) => {
+          const n = m.etapasDef.length;
+          let alvo = null;
+          if (ev.key === 'ArrowRight') alvo = m.etapasDef[(i + 1) % n].codigo;
+          if (ev.key === 'ArrowLeft') alvo = m.etapasDef[(i - 1 + n) % n].codigo;
+          if (ev.key === 'Home') alvo = m.etapasDef[0].codigo;
+          if (ev.key === 'End') alvo = m.etapasDef[n - 1].codigo;
+          if (alvo) { ev.preventDefault(); trocarEtapa(alvo, true); $('aba-' + alvo).focus(); }
+        });
+        lista.appendChild(b);
+      });
+    }
+    function trocarEtapa(cod, atualizarEndereco) {
+      etapa = cod;
+      if (atualizarEndereco) { Rota.substituir('#monitoramento/' + m.id + '/' + cod); Estado.hashAtual = Rota.hash(); }
+      desenharAbas(); desenharPainel();
+      const bExc = barra.querySelectorAll('.btn')[4];
+      if (bExc) { const ok = P.preencher && etapa !== 'ppa'; if (ok) bExc.removeAttribute('aria-disabled'); else bExc.setAttribute('aria-disabled', 'true'); }
+    }
+
+    /* ----- construtores de campos ligados ao estado ----- */
+    function cTexto(obj, k, rotulo, op) {
+      op = op || {};
+      const i = h('input', { type: op.tipo || 'text', value: op.tipo === 'date' ? brParaIso(obj[k]) : (obj[k] || ''), disabled: somenteLeitura, inputmode: op.inputmode || null, placeholder: op.placeholder || null, min: op.min, max: op.max, step: op.step });
+      i.addEventListener('input', () => { obj[k] = op.tipo === 'date' ? isoParaBr(i.value) : i.value; sujar(); });
+      return campo(rotulo, i, { obrigatorio: op.obrigatorio, ajuda: op.ajuda, chave: etapa + '.' + k });
+    }
+    function cSelect(obj, k, rotulo, opcoes, op) {
+      op = op || {};
+      const s = selecao(opcoes, obj[k] || '', { desabilitado: somenteLeitura, aoMudar: (v) => { obj[k] = v; sujar(); } });
+      return campo(rotulo, s, { obrigatorio: op.obrigatorio, ajuda: op.ajuda, chave: etapa + '.' + k, envolver: op.envolver });
+    }
+    function cArea(obj, k, rotulo, op) {
+      op = op || {};
+      const t = areaTexto(obj[k], LIM, { placeholder: op.placeholder, desabilitado: op.desabilitado !== undefined ? op.desabilitado : somenteLeitura, linhas: op.linhas || 5, aoMudar: (v) => { obj[k] = v; sujar(); } });
+      return campo(rotulo, t, { obrigatorio: op.obrigatorio, chave: (op.prefixo || etapa) + '.' + k, depois: t._contador });
+    }
+    function moedaTexto(v) { return ni(v); }
+
+    /* ----- tabela paginada com inclusão/edição/remoção por janela ----- */
+    function tabelaLista(op) {
+      const wrap = h('div', { class: 'pilha', style: 'gap:8px' });
+      function desenhar() {
+        limparEl(wrap);
+        const itens = op.itens();
+        const pag = paginar(op.chave, itens.length, desenhar, [10, 25, 50]);
+        const temAcoes = !somenteLeitura;
+        const linhas = itens.length ? itens.slice(pag.ini, pag.fim).map((it) => h('tr', null,
+          op.colunas.map((c) => h('td', { class: c.num ? 'num' : '' }, c.valor ? c.valor(it) : ni(it[c.k]))),
+          temAcoes ? h('td', { class: 'acoes-celula' },
+            h('button', { type: 'button', class: 'btn pequeno', onclick: () => editar(it) }, 'Editar', h('span', { class: 'sr', text: ' ' + op.nomeItem(it) })),
+            h('button', { type: 'button', class: 'btn link pequeno', onclick: () => remover(it) }, 'Remover', h('span', { class: 'sr', text: ' ' + op.nomeItem(it) }))) : null))
+          : [h('tr', null, h('td', { class: 'vazio-celula', colspan: String(op.colunas.length + (temAcoes ? 1 : 0)), text: op.vazio }))];
+        adicionar(wrap, [
+          h('div', { class: 'rolagem' + (op.agrupada ? ' tabela-agrupada' : ''), tabindex: '0', role: 'region', 'aria-label': op.titulo }, h('table', null,
+            h('caption', { class: 'sr', text: op.titulo }),
+            h('thead', null, op.grupos ? h('tr', { class: 'grupos' }, op.grupos.map((g) => h('th', { scope: 'colgroup', colspan: String(g.n), class: g.classe, text: g.t })), temAcoes ? h('th', { class: 'g-det' }, h('span', { class: 'sr', text: 'Ações' })) : null) : null,
+              h('tr', null, op.colunas.map((c) => h('th', { scope: 'col', class: c.num ? 'num' : '', text: c.t })), temAcoes ? h('th', { scope: 'col', text: 'Ações' }) : null)),
+            h('tbody', null, linhas)), pag.el),
+          temAcoes ? h('div', null, h('button', { type: 'button', class: 'btn institucional', text: op.rotuloAdicionar, onclick: () => editar(null) })) : null]);
+      }
+      function editar(it) {
+        const dados = it ? JSON.parse(JSON.stringify(it)) : {};
+        const campos = op.formulario.map((c) => {
+          const i = c.area ? areaTexto(dados[c.k] || '', 300, { linhas: 2 }) : h('input', { type: c.tipo || 'text', value: c.tipo === 'date' ? brParaIso(dados[c.k]) : (dados[c.k] || ''), inputmode: c.inputmode || null, min: c.min, max: c.max, step: c.step, placeholder: c.placeholder || null });
+          i.addEventListener('input', () => { dados[c.k] = c.tipo === 'date' ? isoParaBr(i.value) : i.value; });
+          return { c, i, bloco: campo(c.t, i, { obrigatorio: c.obrigatorio, ajuda: c.ajuda, classe: c.largo ? 'largo' : '', depois: i._contador || null }) };
+        });
+        const extra = h('p', { class: 'pequeno mudo', 'aria-live': 'polite' });
+        const atualizarExtra = () => { if (op.calculado) extra.textContent = op.calculado(dados); };
+        campos.forEach((x) => x.i.addEventListener('input', atualizarExtra)); atualizarExtra();
+        modal((it ? 'Editar ' : 'Adicionar ') + op.singular, [h('div', { class: 'form-grade' }, campos.map((x) => x.bloco)), extra], [
+          { texto: 'Cancelar' },
+          { texto: it ? 'Atualizar' : 'Adicionar', classe: 'primario', acao: (fechar) => {
+            let ok = true;
+            campos.forEach((x) => {
+              const er = x.bloco.querySelector('.erro-campo'); er.hidden = true; x.i.removeAttribute('aria-invalid');
+              const msg = x.c.obrigatorio && !String(dados[x.c.k] || '').trim() ? 'campo obrigatório.' : (x.c.validar ? x.c.validar(dados[x.c.k], dados) : '');
+              if (msg) { ok = false; er.hidden = false; er.textContent = msg; x.i.setAttribute('aria-invalid', 'true'); }
+            });
+            if (!ok) { const p = campos.find((x) => x.i.getAttribute('aria-invalid')); if (p) p.i.focus(); return; }
+            const arr = op.itens();
+            if (it) { const pos = arr.findIndex((x) => x.id === it.id); arr[pos] = Object.assign({}, it, dados); }
+            else { dados.id = 'n' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); arr.push(dados); Estado.paginas[op.chave] = { pagina: Math.ceil(arr.length / ((Estado.paginas[op.chave] || {}).tamanho || 10)), tamanho: (Estado.paginas[op.chave] || {}).tamanho || 10 }; }
+            sujar(); fechar(); desenhar(); desenharAbas();
+            aviso(op.singular.charAt(0).toUpperCase() + op.singular.slice(1) + (it ? ' atualizado' : ' adicionado') + '. Lembre-se de salvar o monitoramento.');
+          } }
+        ], { semFecharFora: true });
+      }
+      function remover(it) {
+        confirmar('Remover ' + op.singular, h('p', null, 'Remover ', h('strong', { text: op.nomeItem(it) }), ' desta lista? A remoção só é gravada quando você salvar o monitoramento.'), 'Remover', 'perigo-solido').then((s) => {
+          if (!s) return;
+          const arr = op.itens(); arr.splice(arr.findIndex((x) => x.id === it.id), 1);
+          sujar(); desenhar(); desenharAbas(); aviso(op.singular.charAt(0).toUpperCase() + op.singular.slice(1) + ' removido.');
+        });
+      }
+      desenhar();
+      return wrap;
+    }
+    const validarData = (v) => (v && !/^\d{2}\/\d{2}\/\d{4}$/.test(v) ? 'data inválida.' : '');
+    const validarPct = (v) => { if (!v) return ''; const n = Number(String(v).replace(',', '.')); return isFinite(n) && n >= 0 && n <= 100 ? '' : 'informe um número de 0 a 100.'; };
+    const validarMoeda = (v) => (v && !/^(R\$\s*)?-?[\d.\s]+(,\d{1,2})?$/.test(String(v).trim()) && !/^-?\d+(\.\d{1,2})?$/.test(String(v).trim()) ? 'valor em R$ inválido (ex.: 1.234,56).' : '');
+
+    /* ----- corpo de cada etapa ----- */
+    function corpoReporte() {
+      const r = F.reporte;
+      const info = h('button', { type: 'button', class: 'info-btn', 'aria-expanded': 'false', 'aria-controls': 'info-situacao', 'aria-label': 'Sobre a situação', text: '!' });
+      const dica = h('div', { id: 'info-situacao', class: 'alerta info', hidden: true, style: 'margin:8px 0 0' }, h('div', { text: 'Situação geral do projeto no período: use "com atraso" quando o cronograma previsto não for cumprido e "Paralisado" quando não houver execução.' }));
+      info.addEventListener('click', () => { const ab = info.getAttribute('aria-expanded') === 'true'; info.setAttribute('aria-expanded', ab ? 'false' : 'true'); dica.hidden = ab; });
+      return h('div', { class: 'grade' },
+        h('div', { class: 'c6' }, cSelect(r, 'situacao', 'Situação', OP.situacao, { envolver: (s) => h('div', { class: 'campo-com-info' }, info, s) }), dica),
+        h('div', { class: 'c3' }, cTexto(r, 'dataConclusao', 'Data prevista de conclusão', { tipo: 'date' })),
+        h('div', { class: 'c3' }, cTexto(r, 'estagio', 'Estágio do projeto (%)', { tipo: 'number', min: '0', max: '100', step: '0.1', inputmode: 'decimal' })),
+        h('div', { class: 'c6' }, cSelect(r, 'marcoAtual', 'Marco atual', OP.marcoAtual)),
+        h('div', { class: 'c3' }, cSelect(r, 'statusTransferencia', 'Status de Transferência da Obra', OP.statusTransferencia)),
+        h('div', { class: 'c3' }, cTexto(r, 'processoSeiTransferencia', 'Processo SEI Transferência', { placeholder: 'Ex.: 26.9.000000000-0' })),
+        h('div', { class: 'c12' }, cArea(r, 'detalhes', 'Detalhes da Execução Física/Avanços', { obrigatorio: true, placeholder: PLACEHOLDERS.detalhes, linhas: 6 })),
+        h('div', { class: 'c12' }, cArea(r, 'entraves', 'Entraves: Riscos ou pontos de atenção', { obrigatorio: true, placeholder: PLACEHOLDERS.entraves })),
+        h('div', { class: 'c12' }, cArea(r, 'proximosPassos', 'Próximos passos', { obrigatorio: true, placeholder: PLACEHOLDERS.proximosPassos })));
+    }
+    function corpoFisica() {
+      const dur = (n) => (n === null || n === undefined ? ni('') : n + ' dia(s)');
+      return h('div', { class: 'pilha' }, h('h3', { text: 'Detalhes do Projeto' }), tabelaLista({
+        chave: 'mon-marcos', titulo: 'Marcos do projeto', singular: 'marco', rotuloAdicionar: '+ Adicionar marco', vazio: 'Nenhum marco registrado ainda.', agrupada: true,
+        itens: () => F.fisica.marcos, nomeItem: (x) => x.atividade || 'marco',
+        grupos: [{ t: 'Detalhes do Projeto', n: 3, classe: 'g-det' }, { t: 'Prazos Planejados', n: 3, classe: 'g-prazo' }, { t: 'Entrega - Execução', n: 4, classe: 'g-entrega' }],
+        colunas: [{ t: 'Marco/Atividade', k: 'atividade' }, { t: 'PDF', k: 'pdf' }, { t: 'Responsável', k: 'responsavel' },
+          { t: 'Previsão de início', k: 'previsaoInicio' }, { t: 'Previsão de fim', k: 'previsaoFim' }, { t: 'Duração prevista', valor: (x) => dur(dias(x.previsaoInicio, x.previsaoFim)) },
+          { t: 'Início realizado', k: 'inicioRealizado' }, { t: 'Fim realizado', k: 'fimRealizado' }, { t: 'Duração realizada', valor: (x) => dur(dias(x.inicioRealizado, x.fimRealizado)) },
+          { t: '% Executado atividade', num: true, valor: (x) => (x.percentual !== '' && x.percentual !== undefined ? x.percentual + '%' : ni('')) }],
+        formulario: [{ k: 'atividade', t: 'Marco/Atividade', obrigatorio: true, largo: true }, { k: 'pdf', t: 'PDF' }, { k: 'responsavel', t: 'Responsável' },
+          { k: 'previsaoInicio', t: 'Previsão de início', tipo: 'date', validar: validarData }, { k: 'previsaoFim', t: 'Previsão de fim', tipo: 'date', validar: (v, d) => validarData(v) || (dias(d.previsaoInicio, v) < 0 ? 'previsão de fim anterior ao início.' : '') },
+          { k: 'inicioRealizado', t: 'Início realizado', tipo: 'date', validar: validarData }, { k: 'fimRealizado', t: 'Fim realizado', tipo: 'date', validar: (v, d) => validarData(v) || (dias(d.inicioRealizado, v) < 0 ? 'fim realizado anterior ao início realizado.' : '') },
+          { k: 'percentual', t: '% Executado atividade', tipo: 'number', min: '0', max: '100', step: '0.1', inputmode: 'decimal', validar: validarPct }],
+        calculado: (d) => 'Duração prevista: ' + dur(dias(d.previsaoInicio, d.previsaoFim)) + ' · duração realizada: ' + dur(dias(d.inicioRealizado, d.fimRealizado)) + '.'
+      }));
+    }
+    function corpoFinanceira() {
+      const fin = F.financeira;
+      const listaGuia = (chave, titulo, singular, itensFn, rotNumero) => tabelaLista({
+        chave, titulo, singular, rotuloAdicionar: '+ Adicionar ' + singular, vazio: 'Nenhum registro encontrado.', itens: itensFn, nomeItem: (x) => x.numero || singular,
+        colunas: [{ t: rotNumero, k: 'numero' }, { t: 'Valor', k: 'valor', num: true, valor: (x) => moedaTexto(x.valor) }, { t: 'Data de entrada', k: 'dataEntrada' }],
+        formulario: [{ k: 'numero', t: rotNumero, obrigatorio: true }, { k: 'valor', t: 'Valor (R$)', inputmode: 'decimal', placeholder: 'R$ 0.000,00', validar: validarMoeda }, { k: 'dataEntrada', t: 'Data de entrada', tipo: 'date', validar: validarData }]
+      });
+      const toggle = h('button', { type: 'button', class: 'interruptor', role: 'switch', 'aria-checked': fin.execucaoConcluida ? 'true' : 'false', disabled: somenteLeitura },
+        h('span', { class: 'trilho', 'aria-hidden': 'true' }), h('span', { class: 'estado', text: fin.execucaoConcluida ? 'Sim' : 'Não' }));
+      toggle.addEventListener('click', () => { fin.execucaoConcluida = !fin.execucaoConcluida; toggle.setAttribute('aria-checked', fin.execucaoConcluida ? 'true' : 'false'); toggle.querySelector('.estado').textContent = fin.execucaoConcluida ? 'Sim' : 'Não'; sujar(); });
+      const idTg = uid('tg');
+      toggle.id = idTg;
+      return h('div', { class: 'pilha', style: 'gap:24px' },
+        h('fieldset', null, h('legend', { class: 'rotulo', text: 'Receita' }), h('div', { class: 'grade' },
+          h('div', { class: 'c3' }, cTexto(fin, 'repasseDesembolsado', 'Repasse Desembolsado', { inputmode: 'decimal', placeholder: 'R$ 0.000,00' })),
+          h('div', { class: 'c3' }, cTexto(fin, 'dataRecebimentoRepasse', 'Data de recebimento do Repasse', { tipo: 'date' })),
+          h('div', { class: 'c3' }, cTexto(fin, 'contrapartidaDesembolsada', 'Contrapartida Desembolsada', { inputmode: 'decimal', placeholder: 'R$ 0.000,00' })),
+          h('div', { class: 'c3' }, cTexto(fin, 'dataDesembolsoContrapartida', 'Data do desembolso da Contrapartida', { tipo: 'date' })))),
+        h('div', null, h('h3', { style: 'margin-bottom:8px', text: 'Lista de guia de receita' }), listaGuia('mon-guias', 'Lista de guia de receita', 'guia de receita', () => fin.guias, 'Número da guia de receita')),
+        h('div', null, h('h3', { style: 'margin-bottom:8px', text: 'Lista de OpExtra' }), listaGuia('mon-opextra', 'Lista de OpExtra', 'OpExtra', () => fin.opextra, 'Número OpExtra')),
+        h('fieldset', null, h('legend', { class: 'rotulo', text: 'Despesa' }), h('div', { class: 'grade' },
+          h('div', { class: 'c3' }, cTexto(fin, 'valorDesembolso', 'Valor Desembolso', { inputmode: 'decimal', placeholder: 'R$ 0.000,00' })),
+          h('div', { class: 'c3' }, cTexto(fin, 'valorEmpenhado', 'Valor empenhado', { obrigatorio: true, inputmode: 'decimal', placeholder: 'R$ 0.000,00' })),
+          h('div', { class: 'c3' }, cTexto(fin, 'valorLiquidado', 'Valor liquidado', { obrigatorio: true, inputmode: 'decimal', placeholder: 'R$ 0.000,00' })),
+          h('div', { class: 'c3' }, cTexto(fin, 'valorPago', 'Valor pago', { obrigatorio: true, inputmode: 'decimal', placeholder: 'R$ 0.000,00' })),
+          h('div', { class: 'c4' }, h('div', { class: 'campo', 'data-campo': 'financeira.execucaoConcluida' }, h('span', { class: 'rotulo', id: idTg + '-rot', text: 'Execução Financeira Concluída' }), (toggle.setAttribute('aria-labelledby', idTg + '-rot'), toggle), h('span', { class: 'erro-campo', hidden: true }))),
+          h('div', { class: 'c4' }, cSelect(fin, 'prestacaoContas', 'Prestação de conta', OP.prestacaoContas)),
+          h('div', { class: 'c4' }, cTexto(fin, 'dataEnvioPrestacao', 'Data de envio da prestação', { tipo: 'date' })),
+          h('div', { class: 'c12' }, cTexto(fin, 'programaPdf', 'Programa PDF Guarda-Chuva', { placeholder: 'Nome ou número do programa' })),
+          h('div', { class: 'c12' }, cArea(fin, 'observacoes', 'Observações', { placeholder: PLACEHOLDERS.observacoes, linhas: 4 })))),
+        h('div', null, h('h3', { style: 'margin-bottom:8px', text: 'Detalhamento da PDF do Programa Guarda-Chuva' }), tabelaLista({
+          chave: 'mon-pdfs', titulo: 'Detalhamento da PDF do Programa Guarda-Chuva', singular: 'linha do detalhamento', rotuloAdicionar: '+ Adicionar linha', vazio: 'Nenhum registro encontrado.',
+          itens: () => fin.pdfs, nomeItem: (x) => 'PDF ' + (x.numeroPdf || ''),
+          colunas: [{ t: 'Número do PDF', k: 'numeroPdf' }, { t: 'Tipo de PDF', k: 'tipoPdf' }, { t: 'Data do Empenho', k: 'dataEmpenho' }, { t: 'Número completo do Empenho', k: 'numeroEmpenho' },
+            { t: 'Valor do Empenho', k: 'valorEmpenho', num: true }, { t: 'Data do Pagamento realizado', k: 'dataPagamento' }, { t: 'Valor da Parcela', k: 'valorParcela', num: true }, { t: 'Fonte', k: 'fonte' }],
+          formulario: [{ k: 'numeroPdf', t: 'Número do PDF', obrigatorio: true }, { k: 'tipoPdf', t: 'Tipo de PDF' }, { k: 'dataEmpenho', t: 'Data do Empenho', tipo: 'date', validar: validarData },
+            { k: 'numeroEmpenho', t: 'Número completo do Empenho' }, { k: 'valorEmpenho', t: 'Valor do Empenho (R$)', inputmode: 'decimal', validar: validarMoeda },
+            { k: 'dataPagamento', t: 'Data do Pagamento realizado', tipo: 'date', validar: validarData }, { k: 'valorParcela', t: 'Valor da Parcela (R$)', inputmode: 'decimal', validar: validarMoeda }, { k: 'fonte', t: 'Fonte' }]
+        })));
+    }
+    function corpoPpa() {
+      return h('div', { class: 'pilha' },
+        h('p', { text: 'Painel da Entrega PPA: confira o preenchimento e a análise de cada etapa. A decisão final (Status, Parecer do Analista e Desempenho da Gestão) é registrada no rodapé desta etapa.' }),
+        h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Resumo das etapas' }, h('table', null,
+          h('caption', { class: 'sr', text: 'Resumo das etapas' }),
+          h('thead', null, h('tr', null, ['Etapa', 'Preenchimento', 'Status da análise', 'Desempenho da Gestão', 'Última alteração'].map((t) => h('th', { scope: 'col', text: t })))),
+          h('tbody', null, m.etapasDef.map((e) => {
+            const r = m.resumo.find((x) => x.codigo === e.codigo), a = A[e.codigo] || {}, resp = m.responsaveis[e.codigo] || m.responsaveis['analise_' + e.codigo];
+            return h('tr', null, h('th', { scope: 'row', text: e.numero + '. ' + e.nome }),
+              h('td', { text: r ? (r.total ? r.preenchidos + ' de ' + r.total + ' campos' : r.preenchidos + ' ' + r.unidade) : '—' }),
+              h('td', null, a.status ? selo(a.status, a.status.indexOf('Aprovado') === 0 ? 'ok' : a.status === 'Devolvido para ajustes' ? 'atencao' : 'neutro') : '—'),
+              h('td', null, ni(a.desempenho)), h('td', { class: 'pequeno', text: resp ? resp.nome + ' em ' + fmtDataHora(resp.dataHora) : '—' }));
+          })))));
+    }
+
+    /* ----- rodapé de análise (Status, Parecer do Analista, Desempenho da Gestão) ----- */
+    function rodapeAnalise() {
+      const a = A[etapa] = A[etapa] || { status: '', parecer: '', desempenho: '' };
+      const dis = !P.analisar;
+      const st = selecao(OP.statusAnalise, a.status, { desabilitado: dis, aoMudar: (v) => { a.status = v; sujar(); } });
+      const de = selecao(OP.desempenho, a.desempenho, { desabilitado: dis, aoMudar: (v) => { a.desempenho = v; sujar(); } });
+      const resp = m.responsaveis['analise_' + etapa];
+      const botao = P.analisar ? h('button', { type: 'button', class: 'btn ' + (etapa === 'ppa' ? 'sucesso' : 'primario'), text: etapa === 'ppa' ? 'Salvar análise e concluir' : 'Salvar análise' }) : null;
+      if (botao) botao.addEventListener('click', () => salvarAnalise(botao));
+      return h('section', { class: 'cartao rodape-analise', 'aria-labelledby': 'rot-analise' },
+        h('h3', { id: 'rot-analise' }, 'Análise · ' + (m.etapasDef.find((e) => e.codigo === etapa) || {}).nome, dis ? selo('somente quem tem o módulo de análise', 'neutro') : selo('você é analista deste monitoramento', 'laranja')),
+        h('div', { class: 'grade', style: 'margin-top:12px' },
+          h('div', { class: 'c6' }, campo('Status', st, { chave: 'analise.' + etapa + '.status' })),
+          h('div', { class: 'c12' }, cArea(a, 'parecer', 'Parecer do Analista', { desabilitado: dis, placeholder: 'Parecer do Analista', prefixo: 'analise.' + etapa, linhas: 5 })),
+          h('div', { class: 'c6' }, campo('Desempenho da Gestão', de, { chave: 'analise.' + etapa + '.desempenho' }))),
+        resp ? h('p', { class: 'pequeno mudo', style: 'margin-top:8px', text: 'Última análise por ' + resp.nome + ' em ' + fmtDataHora(resp.dataHora) + '.' }) : null,
+        botao ? h('div', { class: 'acoes direita', style: 'margin-top:12px' }, botao) : null);
+    }
+
+    function desenharPainel() {
+      limparEl(painel);
+      painel.id = 'painel-etapa';
+      painel.setAttribute('aria-labelledby', 'aba-' + etapa);
+      const e = m.etapasDef.find((x) => x.codigo === etapa);
+      const resp = m.responsaveis[etapa];
+      const corpo = { reporte: corpoReporte, fisica: corpoFisica, financeira: corpoFinanceira, ppa: corpoPpa }[etapa]();
+      const idx = m.etapasDef.indexOf(e);
+      adicionar(painel, [
+        h('section', { class: 'cartao' }, h('div', { class: 'linha entre', style: 'margin-bottom:16px' }, h('h2', { text: e.numero + '. ' + e.nome }),
+          resp ? h('span', { class: 'pequeno mudo', text: 'Última alteração por ' + resp.nome + ' em ' + fmtDataHora(resp.dataHora) }) : null),
+        corpo,
+        h('div', { class: 'acoes', style: 'margin-top:20px;justify-content:space-between' },
+          idx > 0 ? h('button', { type: 'button', class: 'btn', text: '← ' + m.etapasDef[idx - 1].nome, onclick: () => { trocarEtapa(m.etapasDef[idx - 1].codigo, true); focarPainel(); } }) : h('span'),
+          idx < m.etapasDef.length - 1 ? h('button', { type: 'button', class: 'btn institucional', text: m.etapasDef[idx + 1].nome + ' →', onclick: () => { trocarEtapa(m.etapasDef[idx + 1].codigo, true); focarPainel(); } }) : h('span'))),
+        rodapeAnalise()]);
+      marcarErros();
+    }
+    function focarPainel() { painel.scrollIntoView({ block: 'start' }); const t = painel.querySelector('h2'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } }
+
+    function marcarErros() {
+      painel.querySelectorAll('[aria-invalid]').forEach((x) => x.removeAttribute('aria-invalid'));
+      painel.querySelectorAll('.campo .erro-campo').forEach((x) => { x.hidden = true; x.textContent = ''; });
+      mensagens.filter((x) => x.nivel === 'erro' && !x.linha && x.chave && x.etapa === etapa).forEach((x) => {
+        const bloco = painel.querySelector('[data-campo="' + etapa + '.' + x.chave + '"]') || painel.querySelector('[data-campo="analise.' + etapa + '.' + x.chave + '"]');
+        if (!bloco) return;
+        const ctl = bloco.querySelector('input,select,textarea,button'), er = bloco.querySelector('.erro-campo');
+        if (ctl) ctl.setAttribute('aria-invalid', 'true'); if (er) { er.hidden = false; er.textContent = x.mensagem; }
+      });
+    }
+    function irParaMensagem(msg) {
+      if (msg.etapa !== etapa) trocarEtapa(msg.etapa, true);
+      const bloco = painel.querySelector('[data-campo="' + msg.etapa + '.' + msg.chave + '"]') || painel.querySelector('[data-campo="analise.' + msg.etapa + '.' + msg.chave + '"]');
+      const ctl = bloco && bloco.querySelector('input,select,textarea,button');
+      if (ctl) { ctl.scrollIntoView({ block: 'center' }); ctl.focus(); }
+    }
+    function mostrarMensagens(lista, nivel) {
+      mensagens = lista;
+      limparEl(resumoEl);
+      const s = resumoMensagens(lista, nivel, irParaMensagem);
+      if (s) { resumoEl.appendChild(s); s.focus(); s.scrollIntoView({ block: 'start' }); }
+      marcarErros();
+    }
+
+    /* ----- ações ----- */
+    function salvar(modo, botao, confirmarAlertas) {
+      ocupado(botao, chamar('salvarMonitoramento', { id: m.id, modo, etapas: F, confirmar: !!confirmarAlertas })).then((r) => {
+        if (r.bloqueado) { mostrarMensagens(r.mensagens, 'erro'); aviso(modo === 'enviar' ? 'Não foi possível enviar: corrija os itens indicados.' : 'Não foi possível salvar: corrija os itens indicados.', 'erro'); return; }
+        if (r.precisaConfirmar) {
+          mostrarMensagens(r.mensagens, 'alerta');
+          confirmar(modo === 'enviar' ? 'Enviar com críticas?' : 'Salvar com críticas?', h('div', null, h('p', { text: 'Foram encontradas ' + r.mensagens.length + ' crítica(s). Elas não impedem a gravação, mas ficam registradas na Auditoria.' }),
+            h('ul', null, r.mensagens.map((x) => h('li', { text: x.etapaNome + (x.linha ? ' · linha ' + x.linha : '') + (x.campo ? ' · ' + x.campo : '') + ': ' + x.mensagem })))),
+          modo === 'enviar' ? 'Enviar mesmo assim' : 'Salvar mesmo assim').then((s) => { if (s) salvar(modo, botao, true); });
+          return;
+        }
+        Estado.sujo = false;
+        aviso(modo === 'enviar' ? 'Monitoramento enviado para análise.' : 'Rascunho salvo.', 'sucesso');
+        recarregar();
+      }).catch((r) => { falhou(r); });
+    }
+    function salvarAnalise(botao) {
+      const decidir = etapa === 'ppa' && A.ppa && A.ppa.status && A.ppa.status !== 'Pendente de análise';
+      const executar = () => ocupado(botao, chamar('analisarMonitoramento', { id: m.id, analises: A })).then((r) => {
+        if (r.bloqueado) { mostrarMensagens(r.mensagens, 'erro'); aviso('Análise não registrada: corrija os itens indicados.', 'erro'); return; }
+        Estado.sujo = false; aviso('Análise registrada. Situação: ' + r.status + '.', 'sucesso'); recarregar();
+      }).catch(falhou);
+      if (decidir) confirmar('Concluir a análise?', h('p', null, 'A Entrega PPA será registrada como ', h('strong', { text: A.ppa.status }), '. ' +
+        (A.ppa.status === 'Devolvido para ajustes' ? 'O monitoramento volta para preenchimento pelo órgão.' : 'O monitoramento fica aprovado e o preenchimento é encerrado.')), 'Concluir análise', 'sucesso').then((s) => { if (s) executar(); });
+      else executar();
+    }
+    function excluirEtapa() {
+      const e = m.etapasDef.find((x) => x.codigo === etapa);
+      pedirMotivo('Excluir dados da etapa', h('p', null, 'Todos os dados da etapa ', h('strong', { text: e.numero + '. ' + e.nome }), ' deste monitoramento serão apagados. A exclusão fica na Auditoria e pode ser revertida por um administrador.'),
+        'Excluir dados da etapa', (motivo) => chamar('excluirEtapaMonitoramento', { id: m.id, etapa, motivo }).then(() => { Estado.sujo = false; aviso('Dados da etapa excluídos.', 'sucesso'); recarregar(); }));
+    }
+    function excluirTudo() {
+      pedirMotivo('Excluir todo o monitoramento', h('p', null, 'O monitoramento de ', h('strong', { text: m.projeto.nome }), ' (todas as quatro etapas e as análises) sairá da lista. Os dados são preservados e a exclusão pode ser revertida na Auditoria.'),
+        'Excluir tudo', (motivo) => chamar('excluirMonitoramento', { id: m.id, motivo }).then(() => { Estado.sujo = false; aviso('Monitoramento excluído.', 'sucesso'); navegar('#monitoramento'); }));
+    }
+    function recarregar() {
+      chamar('obterMonitoramento', { id: m.id }).then((novo) => { montarFormMonitoramento(pg, novo, etapa); }).catch(falhou);
+    }
+
+    adicionar(pg, [cabecalho('Monitoramento do projeto', m.projeto.nome, null,
+      [h('a', { href: '#monitoramento', text: 'Monitoramento' }), h('span', { 'aria-hidden': 'true', text: '›' }), h('span', { 'aria-current': 'page', text: m.projeto.nome })]),
+    barra, resumoEl, detalhes, lista, painel]);
+    desenharAbas(); desenharPainel();
+    focarTitulo();
+  }
+
+  /* =========================================================================
+   *  Importação por planilha
+   * ====================================================================== */
+  function telaImportar(pg) {
+    const passo1 = h('section', { class: 'cartao passo', 'aria-labelledby': 'p1' },
+      h('h2', { id: 'p1', text: 'Baixe o modelo de planilha' }),
+      h('p', { class: 'mudo', text: 'O modelo traz todos os campos ativos da base, com os nomes atuais das colunas, e uma aba "Instruções" com tipos e valores aceitos. Deixe a coluna "ID do registro" vazia para criar registros; mantenha o ID para atualizar um registro existente.' }),
+      h('div', { class: 'acoes', style: 'margin-top:16px' },
+        h('button', { type: 'button', class: 'btn', text: '⬇ Modelo vazio (.xlsx)', onclick: (e) => baixarModelo(false, e.currentTarget) }),
+        h('button', { type: 'button', class: 'btn institucional', text: '⬇ Modelo com os registros atuais (.xlsx)', onclick: (e) => baixarModelo(true, e.currentTarget) })));
+    const escolhaAba = h('div');
+    const analiseEl = h('div', { 'aria-live': 'polite' });
+    const envio = areaEnvio({ formatos: ['.xlsx', '.csv'], descricao: 'Formatos aceitos: .xlsx (Excel) ou .csv · até 2.000 linhas.', aoEscolher: ler, aoRemover: () => { limparEl(escolhaAba); limparEl(analiseEl); } });
+    const passo2 = h('section', { class: 'cartao passo', 'aria-labelledby': 'p2' },
+      h('h2', { id: 'p2', text: 'Envie a planilha preenchida' }),
+      h('p', { class: 'mudo', text: 'Nada é gravado nesta etapa: o sistema lê o arquivo, faz a validação crítica de cada linha e mostra o resultado.' }),
+      h('div', { style: 'margin-top:16px' }, envio.el), escolhaAba);
+    adicionar(pg, [cabecalho('Importar planilha', 'Validação crítica registro a registro e confirmação explícita de importação total ou parcial.'), h('div', { class: 'passos' }, passo1, passo2, analiseEl)]);
+    function ler(file) {
+      limparEl(escolhaAba); limparEl(analiseEl);
+      envio.estado('lendo', 'Lendo "' + file.name + '"…');
+      Planilha.lerArquivo(file).then((r) => {
+        const abas = r.abas.filter((a) => a.cabecalho.some((x) => String(x).trim()));
+        if (!abas.length) throw new Error('A planilha está vazia.');
+        const padrao = abas.find((a) => a.nome === 'Dados') || abas[0];
+        envio.estado('lido', 'Arquivo lido: "' + file.name + '" — ' + abas.length + ' aba(s), ' + padrao.linhas.length + ' linha(s) na aba "' + padrao.nome + '". Ainda não validado.');
+        const sel = h('select', null, abas.map((a) => h('option', { value: a.nome, selected: a === padrao, text: a.nome + ' (' + a.linhas.length + ' linhas)' })));
+        const validar = h('button', { type: 'button', class: 'btn primario', text: 'Validar arquivo' });
+        validar.addEventListener('click', () => {
+          const aba = abas.find((a) => a.nome === sel.value) || padrao;
+          ocupado(validar, chamar('analisarPlanilha', { arquivo: file.name + (abas.length > 1 ? ' [' + aba.nome + ']' : ''), cabecalho: aba.cabecalho, linhas: aba.linhas }))
+            .then((an) => { Estado.analise = an; envio.estado('ok', 'Validação concluída: "' + file.name + '". Confira o resultado abaixo.'); desenharAnalise(analiseEl, an); })
+            .catch((r2) => { envio.estado('falha', (r2 && r2.erro) || 'Não foi possível validar o arquivo.'); falhou(r2); });
+        });
+        adicionar(escolhaAba, [h('div', { class: 'linha', style: 'margin-top:12px' }, abas.length > 1 ? campo('Aba a importar', sel) : null, validar)]);
+      }).catch((e) => { envio.estado('falha', 'Não foi possível ler "' + file.name + '": ' + (e.message || 'formato não reconhecido') + '. Verifique o formato e selecione o arquivo de novo.'); });
+    }
+    focarTitulo();
+  }
+
+  /**
+   * Envio de arquivo (DS p. 15): área de arraste + botão "Selecionar arquivo" (nenhuma ação depende só de arrastar),
+   * formatos informados, nome confirmado, remover/substituir, progresso e falha recuperável.
+   */
+  function areaEnvio(op) {
+    const id = uid('arquivo');
+    const input = h('input', { type: 'file', id, accept: op.formatos.join(','), class: 'sr', tabindex: '-1', 'aria-hidden': 'true' });
+    const status = h('p', { class: 'estado-envio', role: 'status', 'aria-live': 'polite' });
+    const botao = h('button', { type: 'button', class: 'btn primario', text: 'Selecionar arquivo', onclick: () => input.click() });
+    const remover = h('button', { type: 'button', class: 'btn link', text: 'Remover arquivo', hidden: true, onclick: () => { input.value = ''; atual = null; estado('', ''); botao.textContent = 'Selecionar arquivo'; remover.hidden = true; if (op.aoRemover) op.aoRemover(); botao.focus(); } });
+    const zona = h('div', { class: 'zona-envio' },
+      h('p', { class: 'titulo-envio', text: 'Arraste o arquivo para esta área ou' }), botao,
+      h('p', { class: 'pequeno mudo', id: id + '-desc', text: op.descricao }), status, remover, input);
+    let atual = null;
+    function estado(tipo, texto) { zona.className = 'zona-envio' + (tipo ? ' ' + tipo : ''); status.textContent = texto; status.setAttribute('role', tipo === 'falha' ? 'alert' : 'status'); }
+    function escolher(file) {
+      if (!file) return;
+      const ext = (file.name.match(/\.[^.]+$/) || [''])[0].toLowerCase();
+      if (op.formatos.indexOf(ext) === -1) { estado('falha', '"' + file.name + '" não é um formato aceito. ' + op.descricao); return; }
+      atual = file; botao.textContent = 'Substituir arquivo'; remover.hidden = false;
+      op.aoEscolher(file);
+    }
+    input.addEventListener('change', () => escolher(input.files[0]));
+    ['dragenter', 'dragover'].forEach((ev) => zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.add('arrastando'); }));
+    ['dragleave', 'drop'].forEach((ev) => zona.addEventListener(ev, (e) => { e.preventDefault(); zona.classList.remove('arrastando'); }));
+    zona.addEventListener('drop', (e) => escolher(e.dataTransfer && e.dataTransfer.files[0]));
+    return { el: zona, estado, get arquivo() { return atual; }, input };
+  }
+
+  function baixarModelo(comDados, botao) {
+    ocupado(botao, chamar('modelo', { comDados })).then((m) => {
+      const larguras = m.cabecalho.map((t, i) => (i === 0 ? 38 : Math.min(45, Math.max(14, t.length + 4))));
+      const blob = Planilha.gerarXlsx([
+        { nome: 'Dados', linhas: [m.cabecalho].concat(m.linhas), larguras },
+        { nome: 'Instruções', linhas: m.instrucoes, larguras: [32, 24, 12, 30, 80] }]);
+      Planilha.baixar(blob, m.nomeArquivo);
+      aviso('Modelo baixado.', 'sucesso');
+    }).catch(falhou);
+  }
+
+  function desenharAnalise(el, an) {
+    limparEl(el);
+    const elegiveis = an.linhas.filter((l) => l.status === 'valida' || l.status === 'criticada');
+    const marcadas = new Set(elegiveis.map((l) => l.n));
+    const R = an.resumo, col = an.colunas;
+    const corpo = h('tbody');
+    const rot = { valida: 'válida', criticada: 'criticada', bloqueada: 'bloqueada', igual: 'sem alteração', vazia: 'vazia' };
+    const tipo = { valida: 'ok', criticada: 'atencao', bloqueada: 'erro', igual: 'neutro', vazia: 'neutro' };
+    an.linhas.forEach((l) => {
+      const ok = l.status === 'valida' || l.status === 'criticada';
+      const chk = ok ? h('input', { type: 'checkbox', checked: true, 'aria-label': 'Selecionar a linha ' + l.n, onchange: (e) => { if (e.target.checked) marcadas.add(l.n); else marcadas.delete(l.n); atualizarDecisao(); } }) : null;
+      corpo.appendChild(h('tr', null,
+        h('td', null, chk), h('td', { text: l.n }), h('td', null, selo(rot[l.status], tipo[l.status])),
+        h('td', { class: 'nowrap', text: l.operacao }), h('td', { text: l.descricao || (l.id ? l.id : '') }),
+        h('td', null, l.mensagens.length ? h('ul', { style: 'margin:0;padding-left:16px' }, l.mensagens.map((m) => h('li', null,
+          selo(m.nivel, m.nivel === 'erro' ? 'erro' : 'atencao'), ' ', m.campo ? h('strong', { text: m.campo + ': ' }) : null, m.mensagem))) : h('span', { class: 'mudo', text: '—' })),
+        h('td', null, l.alteracoes.length ? h('details', null, h('summary', { text: l.alteracoes.length + ' campo(s)' }),
+          h('table', { class: 'diff' }, l.alteracoes.map((a) => h('tr', null, h('td', { text: a.campo }), h('td', { text: a.de || '(vazio)' }), h('td', { text: a.para || '(vazio)' }))))) : '—')));
+    });
+    const nome = uid('modo');
+    const modoTotal = h('input', { type: 'radio', name: nome, value: 'total', checked: true });
+    const modoParcial = h('input', { type: 'radio', name: nome, value: 'parcial' });
+    const ciente = h('input', { type: 'checkbox' });
+    const textoTotal = h('span'), textoParcial = h('span');
+    const cienteEl = h('label', { class: 'alerta atencao check', style: 'display:flex' }, ciente, ' Li as críticas das linhas criticadas incluídas e aceito importá-las como estão (o dado original será preservado).');
+    const btnConfirmar = h('button', { type: 'button', class: 'btn primario', text: 'Confirmar importação…', onclick: confirmarImportacao });
+    function escolhidas() { return modoTotal.checked ? elegiveis : elegiveis.filter((l) => marcadas.has(l.n)); }
+    function atualizarDecisao() {
+      const nCrit = elegiveis.filter((l) => l.status === 'criticada').length;
+      textoTotal.textContent = ' Importação TOTAL — todas as ' + elegiveis.length + ' linha(s) válidas e criticadas (' + (elegiveis.length - nCrit) + ' válidas, ' + nCrit + ' criticadas).';
+      textoParcial.textContent = ' Importação PARCIAL — somente as ' + marcadas.size + ' linha(s) selecionadas na tabela.';
+      const sel = escolhidas();
+      cienteEl.hidden = !sel.some((l) => l.status === 'criticada');
+      btnConfirmar.disabled = !sel.length;
+    }
+    [modoTotal, modoParcial].forEach((x) => x.addEventListener('change', atualizarDecisao));
+    function confirmarImportacao() {
+      const sel = escolhidas();
+      const modo = modoTotal.checked ? 'total' : 'parcial';
+      if (sel.some((l) => l.status === 'criticada') && !ciente.checked) { aviso('Marque a confirmação de leitura das críticas.', 'erro'); ciente.focus(); return; }
+      const naoImportadas = an.linhas.filter((l) => (l.status === 'bloqueada') || ((l.status === 'valida' || l.status === 'criticada') && sel.indexOf(l) === -1));
+      confirmar('Confirmar importação ' + modo.toUpperCase(), h('div', null,
+        h('p', null, 'Arquivo: ', h('strong', { text: an.arquivo })),
+        h('ul', null,
+          h('li', { text: sel.length + ' linha(s) serão importadas: ' + sel.filter((l) => l.operacao === 'criar').length + ' novo(s) registro(s) e ' + sel.filter((l) => l.operacao === 'atualizar').length + ' atualização(ões).' }),
+          h('li', { text: sel.filter((l) => l.status === 'criticada').length + ' delas têm críticas aceitas por você.' }),
+          h('li', { text: naoImportadas.length + ' linha(s) serão rejeitadas (bloqueadas ou não selecionadas).' })),
+        h('p', { class: 'mudo', text: 'A decisão, as linhas importadas e as rejeitadas ficam registradas na Auditoria. Um administrador pode reverter a importação inteira.' })),
+      'Importar agora', 'sucesso').then((s) => {
+        if (!s) return;
+        ocupado(btnConfirmar, chamar('confirmarImportacao', { analiseId: an.analiseId, modo, selecionadas: sel.map((l) => l.n), ciente: ciente.checked }))
+          .then((r) => { Estado.analise = null; desenharResultado(el, r); aviso('Importação concluída.', 'sucesso'); }).catch(falhou);
+      });
+    }
+    el.appendChild(h('section', { class: 'cartao passo', 'aria-labelledby': 'p3' },
+      h('h2', { id: 'p3', text: 'Confira a validação crítica e decida' }),
+      h('p', { style: 'margin-top:8px' }, 'Arquivo: ', h('strong', { text: an.arquivo }), ' · análise ', h('code', { text: an.analiseId })),
+      h('div', { class: 'resumo-import' },
+        selo(R.total + ' linha(s)', 'neutro'), selo(R.valida + ' válida(s)', 'ok'), selo(R.criticada + ' criticada(s)', 'atencao'),
+        selo(R.bloqueada + ' bloqueada(s)', 'erro'), selo(R.igual + ' sem alteração', 'neutro'), selo(R.vazia + ' vazia(s)', 'neutro')),
+      col.extras.length || col.avisos.length ? h('div', { class: 'alerta atencao' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '!' }), h('div', null, h('strong', { text: 'Colunas:' }), h('ul', null,
+        col.avisos.map((a) => h('li', { text: a })), col.extras.map((x) => h('li', { text: 'Coluna ' + x })))))
+        : h('div', { class: 'alerta sucesso' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '✓' }), h('div', { text: 'Todas as colunas do arquivo correspondem ao modelo.' })),
+      h('div', { class: 'rolagem', style: 'max-height:480px', tabindex: '0', role: 'region', 'aria-label': 'Linhas analisadas' }, h('table', null,
+        h('caption', { class: 'sr', text: 'Resultado da validação por linha' }),
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, elegiveis.length ? h('input', { type: 'checkbox', checked: true, 'aria-label': 'Marcar ou desmarcar todas as linhas', onchange: (e) => {
+          corpo.querySelectorAll('input[type=checkbox]').forEach((x) => { x.checked = e.target.checked; });
+          marcadas.clear(); if (e.target.checked) elegiveis.forEach((l) => marcadas.add(l.n));
+          atualizarDecisao();
+        } }) : null), ['Linha', 'Situação', 'Operação', 'Registro', 'Críticas', 'Alterações'].map((t) => h('th', { scope: 'col', text: t })))),
+        corpo)),
+      elegiveis.length ? h('fieldset', { style: 'margin-top:16px' },
+        h('legend', { class: 'rotulo', text: 'Decisão de importação' }),
+        h('label', { class: 'check' }, modoTotal, textoTotal),
+        h('label', { class: 'check' }, modoParcial, textoParcial),
+        cienteEl,
+        h('div', { class: 'acoes direita' },
+          h('button', { type: 'button', class: 'btn', text: 'Cancelar importação', onclick: (e) => ocupado(e.currentTarget, chamar('cancelarImportacao', { analiseId: an.analiseId }))
+            .then(() => { limparEl(el); aviso('Importação cancelada. Nada foi gravado.'); }).catch(falhou) }),
+          btnConfirmar))
+        : h('div', { class: 'alerta erro', style: 'margin-top:16px' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '×' }), h('div', null, 'Nenhuma linha pode ser importada. Corrija o arquivo e envie novamente. ',
+          h('button', { type: 'button', class: 'btn pequeno', text: 'Descartar análise', onclick: () => chamar('cancelarImportacao', { analiseId: an.analiseId }).then(() => limparEl(el)).catch(falhou) })))));
+    atualizarDecisao();
+    el.scrollIntoView({ block: 'start' });
+  }
+
+  function desenharResultado(el, r) {
+    limparEl(el);
+    el.appendChild(h('section', { class: 'cartao' },
+      h('h2', { text: 'Importação concluída — lote ' + r.lote }),
+      h('p', { style: 'margin:8px 0', text: r.decisao }),
+      h('div', { class: 'alerta sucesso' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '✓' }), h('div', { text: r.importadas.length + ' linha(s) importada(s).' })),
+      r.rejeitadas.length ? h('div', { class: 'alerta atencao' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '!' }), h('div', null, h('strong', { text: r.rejeitadas.length + ' linha(s) rejeitada(s):' }),
+        h('ul', null, r.rejeitadas.map((x) => h('li', { text: 'Linha ' + x.linha + ' — ' + x.motivo }))))) : null,
+      h('div', { class: 'acoes direita' }, h('a', { class: 'btn primario', href: '#registros', text: 'Ver registros' }))));
+  }
+
+  /* =========================================================================
+   *  Relatórios (indicadores)
+   * ====================================================================== */
+  function telaRelatorios(pg) {
+    adicionar(pg, [cabecalho('Relatórios', 'Indicadores da Rede de Captação por ciclo: R, M, G e IGCR = (R + M + G) ÷ 3.')]);
+    const area = h('div', { 'aria-live': 'polite' }, carregandoEl('Carregando indicadores…'));
+    pg.appendChild(area);
+    focarTitulo();
+    chamar('indicadores').then((d) => {
+      limparEl(area);
+      const res = {}; d.resultados.forEach((r) => { res[r.ciclo] = r; });
+      const linhas = d.componentes.map((comp) => h('tr', null, h('th', { scope: 'row', text: comp.nome }),
+        d.ciclos.map((ciclo, i) => {
+          const meta = (d.metas[comp.codigo] || [])[i], r = res[ciclo] ? res[ciclo][comp.codigo] : null;
+          return h('td', { class: 'num' }, h('div', { class: 'pequeno mudo', text: 'meta ' + pct(meta) }),
+            r === null || r === undefined ? h('span', { class: 'mudo', text: '—' }) : h('span', { class: r >= meta - 1e-9 ? 'atinge' : 'nao-atinge' }, pct(r), h('span', { class: 'sr', text: r >= meta - 1e-9 ? ' (atingiu a meta)' : ' (abaixo da meta)' })));
+        })));
+      area.appendChild(h('section', { class: 'cartao', 'aria-labelledby': 'tit-ind' },
+        h('h2', { id: 'tit-ind', text: 'Indicadores por ciclo (metas × resultados)' }),
+        h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Indicadores por ciclo' }, h('table', null,
+          h('caption', { class: 'sr', text: 'Metas e resultados por ciclo' }),
+          h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Componente' }), d.ciclos.map((ci, i) => h('th', { scope: 'col', class: 'num', text: (i + 1) + 'º ciclo · ' + ci })))),
+          h('tbody', null, linhas))),
+        h('p', { class: 'pequeno mudo', style: 'margin-top:12px' }, 'IGCR = (R + M + G) ÷ 3. Verde = atingiu a meta; vermelho = abaixo da meta. ', d.resultados.map((r) => 'Ciclo ' + r.ciclo + ' registrado por ' + r.registradoPorNome + ' em ' + fmtDataHora(r.registradoEm) + (r.memoria ? ' — ' + r.memoria : '')).join(' · '))));
+      const a = d.apuracao;
+      const kpis = h('div', { class: 'kpis' },
+        h('div', { class: 'kpi' }, h('span', { class: 'rot', text: 'M - Monitoramento (base atual)' }), h('span', { class: 'val', text: pct(a.M.valor) }),
+          h('span', { class: 'det', text: a.M.num + ' de ' + a.M.den + ' instrumentos com "Sim" no monitoramento' })),
+        h('div', { class: 'kpi' }, h('span', { class: 'rot', text: 'G - Gestão Preventiva (base atual)' }), h('span', { class: 'val', text: pct(a.G.valor) }),
+          h('span', { class: 'det', text: a.G.num + ' de ' + a.G.den + ' instrumentos "Em Risco" com gestão de risco preenchida' })),
+        h('div', { class: 'kpi' }, h('span', { class: 'rot', text: 'R - Rede de Captação' }), h('span', { class: 'val', text: 'informado' }),
+          h('span', { class: 'det', text: 'a planilha não traz fórmula para R' })));
+      const cartaoAp = h('section', { class: 'cartao', 'aria-labelledby': 'tit-ap' }, h('h2', { id: 'tit-ap', text: 'Apuração com a base atual' }), kpis,
+        h('p', { class: 'pequeno mudo', style: 'margin-top:12px', text: 'Apurado em ' + fmtDataHora(a.data) + '. RISCO segue a regra da planilha: fim da vigência a menos de 60 dias = "Em Risco".' }));
+      if (d.podeRegistrar) {
+        const ciclo = h('select', null, d.ciclos.map((ci) => h('option', { value: ci, text: ci })));
+        const pr = (v) => (v === null || v === undefined ? '' : String(Math.round(v * 10000) / 100).replace('.', ','));
+        const R = h('input', { type: 'text', inputmode: 'decimal', placeholder: '0,00' }), M = h('input', { type: 'text', inputmode: 'decimal', value: pr(a.M.valor) }), G = h('input', { type: 'text', inputmode: 'decimal', value: pr(a.G.valor) });
+        const igcr = h('output', { class: 'rotulo', style: 'font-size:1.5rem', text: '—' });
+        const num = (el) => Number(String(el.value).replace(',', '.')) / 100;
+        const calc = () => { const v = (num(R) + num(M) + num(G)) / 3; igcr.textContent = isFinite(v) && R.value && M.value && G.value ? pct(v) : '—'; };
+        [R, M, G].forEach((x) => x.addEventListener('input', calc));
+        const preencher = () => { const r = res[ciclo.value]; if (r) { R.value = pr(r.R); M.value = pr(r.M); G.value = pr(r.G); } else { R.value = ''; M.value = pr(a.M.valor); G.value = pr(a.G.valor); } calc(); };
+        ciclo.addEventListener('change', preencher);
+        ciclo.value = d.ciclos.find((ci) => !res[ci]) || d.ciclos[0];
+        preencher();
+        const registrar = h('button', { type: 'button', class: 'btn primario', text: 'Registrar' });
+        registrar.addEventListener('click', () => {
+          const enviar = () => ocupado(registrar, chamar('registrarResultado', { ciclo: ciclo.value, R: num(R), M: num(M), G: num(G) })).then(() => { aviso('Resultado registrado.', 'sucesso'); recarregarTela(); }).catch(falhou);
+          if (res[ciclo.value]) confirmar('Substituir resultado', h('p', { text: 'Já existe resultado para ' + ciclo.value + '. Substituir? A versão anterior fica na Auditoria e pode ser restaurada.' }), 'Substituir').then((s) => { if (s) enviar(); });
+          else enviar();
+        });
+        cartaoAp.appendChild(h('div', { style: 'margin-top:24px' }, h('h3', { text: 'Registrar resultado do ciclo' }), h('div', { class: 'grade', style: 'margin-top:12px' },
+          h('div', { class: 'c2' }, campo('Ciclo', ciclo)), h('div', { class: 'c2' }, campo('R (%)', R)), h('div', { class: 'c2' }, campo('M (%)', M)), h('div', { class: 'c2' }, campo('G (%)', G)),
+          h('div', { class: 'c2' }, h('div', { class: 'campo' }, h('span', { class: 'rotulo', text: 'IGCR' }), igcr)), h('div', { class: 'c2', style: 'align-self:end' }, registrar))));
+      }
+      area.appendChild(cartaoAp);
+    }).catch((r) => { limparEl(area).appendChild(estadoVazio('falha', 'Não foi possível carregar os indicadores', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: recarregarTela }))); });
+  }
+
+  /* =========================================================================
+   *  Auditoria (somente administradores)
+   * ====================================================================== */
+  function telaAuditoria(pg) {
+    const f = Estado.filtros.auditoria;
+    const filtrosEl = h('section', { class: 'cartao', 'aria-label': 'Filtros' }), lista = h('div', { 'aria-live': 'polite' }, carregandoEl('Carregando auditoria…'));
+    adicionar(pg, [cabecalho('Auditoria', 'Todas as ações do sistema. O histórico nunca é apagado: reversões geram novas linhas.'), filtrosEl, lista]);
+    function carregar() {
+      chamar('listarAuditoria', Object.assign({ limite: 5000 }, f)).then((d) => { desenharFiltros(d); desenhar(d); })
+        .catch((r) => { falhou(r); limparEl(lista).appendChild(estadoVazio('falha', 'Não foi possível carregar a auditoria', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: carregar }))); });
+    }
+    function desenharFiltros(d) {
+      limparEl(filtrosEl);
+      const de = h('input', { type: 'date', value: f.de || '' }), ate = h('input', { type: 'date', value: f.ate || '' });
+      const us = selecao(d.usuarios.map((u) => ({ v: u.email, t: u.nome + ' (' + u.email + ')' })), f.usuario, { vazio: 'Todos os usuários' });
+      const ac = selecao(d.acoes.map((a) => ({ v: a.codigo, t: a.rotulo })), f.acao, { vazio: 'Todas as ações' });
+      const en = selecao(d.entidades, f.entidade, { vazio: 'Todas as entidades' });
+      const tx = h('input', { type: 'search', value: f.texto || '', placeholder: 'Descrição, ID…' });
+      const aplicar = () => { Object.assign(f, { de: de.value, ate: ate.value, usuario: us.value, acao: ac.value, entidade: en.value, texto: tx.value.trim() }); Estado.paginas.auditoria = null; carregar(); };
+      [de, ate, us, ac, en].forEach((x) => x.addEventListener('change', aplicar));
+      tx.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicar(); } });
+      const rotAcao = (d.acoes.find((a) => a.codigo === f.acao) || {}).rotulo;
+      adicionar(filtrosEl, [h('h2', { class: 'sr', text: 'Filtros' }), h('div', { class: 'grade' },
+        h('div', { class: 'c2' }, campo('De', de)), h('div', { class: 'c2' }, campo('Até', ate)), h('div', { class: 'c4' }, campo('Usuário', us)),
+        h('div', { class: 'c4' }, campo('Ação', ac)), h('div', { class: 'c3' }, campo('Entidade', en)), h('div', { class: 'c6' }, campo('Buscar', tx)),
+        h('div', { class: 'c3', style: 'align-self:end' }, h('button', { type: 'button', class: 'btn institucional', text: 'Filtrar', onclick: aplicar }))),
+      chipsFiltros([{ chave: 'de', rotulo: 'De', valor: f.de, texto: isoParaBr(f.de) }, { chave: 'ate', rotulo: 'Até', valor: f.ate, texto: isoParaBr(f.ate) },
+        { chave: 'usuario', rotulo: 'Usuário', valor: f.usuario, texto: f.usuario }, { chave: 'acao', rotulo: 'Ação', valor: f.acao, texto: rotAcao },
+        { chave: 'entidade', rotulo: 'Entidade', valor: f.entidade, texto: f.entidade }, { chave: 'texto', rotulo: 'Busca', valor: f.texto, texto: '"' + f.texto + '"' },
+        { chave: 'entidadeId', rotulo: 'Histórico de', valor: f.entidadeId, texto: f.rotuloEntidade || f.entidadeId }],
+      (k) => { delete f[k]; if (k === 'entidadeId') delete f.rotuloEntidade; carregar(); }, () => { Object.keys(f).forEach((k) => delete f[k]); carregar(); aviso('Filtros removidos.'); })]);
+    }
+    function desenhar(d) {
+      limparEl(lista);
+      lista.appendChild(h('h2', { style: 'margin-bottom:12px', text: d.total + ' ação(ões) encontrada(s)' }));
+      if (!d.linhas.length) { lista.appendChild(h('div', { class: 'cartao' }, estadoVazio('filtro', 'Nenhuma ação com esses filtros', 'Revise ou remova os filtros aplicados.', h('button', { type: 'button', class: 'btn', text: 'Limpar filtros', onclick: () => { Object.keys(f).forEach((k) => delete f[k]); carregar(); } })))); return; }
+      const pag = paginar('auditoria', d.linhas.length, () => desenhar(d), [25, 50, 100]);
+      lista.appendChild(h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Tabela de auditoria' }, h('table', null,
+        h('caption', { class: 'sr', text: 'Ações registradas na auditoria' }),
+        h('thead', null, h('tr', null, ['ID', 'Data/Hora', 'Usuário', 'Ação', 'Entidade', 'Descrição', 'Ações'].map((t) => h('th', { scope: 'col', text: t })))),
+        h('tbody', null, d.linhas.slice(pag.ini, pag.fim).map((l) => h('tr', { class: l.revertidaPor ? 'revertida' : '' },
+          h('td', { class: 'nowrap', text: l.id }), h('td', { class: 'nowrap', text: fmtDataHora(l.dataHora) }),
+          h('td', null, l.nome || '—', h('div', { class: 'pequeno mudo', text: l.email })),
+          h('td', null, selo(l.acaoRotulo, l.acao === 'REVERSAO' ? 'info' : l.acao === 'LOGIN_FALHA' ? 'erro' : 'neutro')),
+          h('td', { text: l.entidade }),
+          h('td', null, l.descricao,
+            l.revertidaPor ? h('div', { class: 'pequeno', style: 'color:var(--danger)', text: '↩ Revertida por ' + l.revertidaPor.nome + ' em ' + fmtDataHora(l.revertidaPor.dataHora) + ' (' + l.revertidaPor.id + ')' }) : null,
+            l.reverte ? h('div', { class: 'pequeno mudo', text: 'Reverte ' + l.reverte }) : null),
+          h('td', { class: 'acoes-celula' },
+            h('button', { type: 'button', class: 'btn pequeno', onclick: () => detalheAuditoria(l) }, 'Detalhes', h('span', { class: 'sr', text: ' ' + l.id })),
+            l.reversivel ? h('button', { type: 'button', class: 'btn pequeno perigo', onclick: () => reverter(l) }, 'Reverter', h('span', { class: 'sr', text: ' ' + l.id })) : null))))), pag.el));
+    }
+    function reverter(l) {
+      pedirMotivo('Reverter ' + l.id, h('div', null, h('p', null, h('strong', { text: l.acaoRotulo }), ' — ' + l.descricao),
+        h('p', { class: 'mudo', style: 'margin-top:8px', text: 'A reversão restaura o estado anterior a esta ação e gera uma nova linha na Auditoria (o histórico não é apagado). Se o mesmo dado foi alterado depois, reverta antes a alteração mais recente.' + (l.acao === 'IMPORTACAO' ? ' Todos os registros deste lote serão revertidos juntos.' : '') })),
+      'Reverter', (motivo) => chamar('reverter', { id: l.id, motivo }).then((r) => { aviso('Ação revertida (' + r.id + ').', 'sucesso'); carregar(); }));
+    }
+    carregar();
+    focarTitulo();
+  }
+
+  function detalheAuditoria(l) {
+    const blocos = [h('p', null, h('strong', { text: l.acaoRotulo }), ' · ' + fmtDataHora(l.dataHora) + ' · ' + (l.nome || '') + ' (' + l.email + ')'),
+      h('p', { style: 'margin:8px 0', text: l.descricao }), h('p', { class: 'pequeno mudo', style: 'margin-bottom:12px', text: 'Entidade: ' + l.entidade + ' · ID: ' + (l.entidadeId || '—') + (l.lote ? ' · Lote: ' + l.lote : '') })];
+    const a = l.anterior || {}, n = l.novo || {};
+    if (a.valores || n.valores) {
+      const chaves = Array.from(new Set(Object.keys(a.valores || {}).concat(Object.keys(n.valores || {}))));
+      blocos.push(h('div', { class: 'rolagem' }, h('table', { class: 'diff' },
+        h('thead', null, h('tr', null, h('th', { scope: 'col', text: 'Campo' }), h('th', { scope: 'col', text: 'Valor anterior' }), h('th', { scope: 'col', text: 'Valor novo' }))),
+        h('tbody', null, chaves.map((k) => h('tr', null, h('td', { text: k }), h('td', { text: a.valores && k in a.valores ? (a.valores[k] || '(vazio)') : (l.anterior ? '—' : '(não existia)') }),
+          h('td', { text: n.valores && k in n.valores ? (n.valores[k] || '(vazio)') : '—' })))))));
+      if (a.situacao || n.situacao) blocos.push(h('p', { style: 'margin-top:8px', text: 'Situação do registro: ' + (a.situacao || '—') + ' → ' + (n.situacao || '—') }));
+    } else {
+      blocos.push(h('div', { class: 'rotulo', text: 'Valores anteriores' }), h('pre', { class: 'json', text: l.anterior ? JSON.stringify(l.anterior, null, 2) : '(nenhum)' }));
+      blocos.push(h('div', { class: 'rotulo', style: 'margin-top:12px', text: 'Valores novos' }), h('pre', { class: 'json', text: l.novo ? JSON.stringify(l.novo, null, 2) : '(nenhum)' }));
+    }
+    modal('Detalhes ' + l.id, blocos, null, { largo: true });
+  }
+
+  /* =========================================================================
+   *  Usuários e perfis (somente administradores)
+   * ====================================================================== */
+  function telaUsuarios(pg, args) {
+    const aba = args[0] === 'acesso' ? 'acesso' : 'lista';
+    adicionar(pg, [cabecalho('Usuários e perfis', 'Perfis Administrador, Editor (módulos e órgãos autorizados) e Consulta. Situação do acesso: Ativo, Pendente ou Recusado (inativo).'),
+      h('nav', { class: 'abas', 'aria-label': 'Seções de usuários' },
+        h('a', { href: '#usuarios', 'aria-current': aba === 'lista' ? 'page' : null, text: 'Usuários' }),
+        h('a', { href: '#usuarios/acesso', 'aria-current': aba === 'acesso' ? 'page' : null, text: 'Acesso permitido' }))]);
+    const area = h('div', { 'aria-live': 'polite' }, carregandoEl('Carregando usuários…'));
+    pg.appendChild(area);
+    focarTitulo();
+    const carregar = () => chamar('listarUsuarios').then((d) => (aba === 'acesso' ? desenharAcesso(area, d) : desenharUsuarios(area, d)))
+      .catch((r) => { falhou(r); limparEl(area).appendChild(estadoVazio('falha', 'Não foi possível carregar os usuários', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: carregar }))); });
+    carregar();
+  }
+
+  function desenharAcesso(area, d) {
+    limparEl(area);
+    const acesso = areaTexto(d.acessoPermitido.join('\n'), 5000, { linhas: 5 });
+    const salvar = h('button', { type: 'button', class: 'btn primario', text: 'Salvar lista' });
+    salvar.addEventListener('click', () => ocupado(salvar, chamar('alterarAcessoPermitido', { lista: acesso.value })).then((nd) => { aviso('Lista de acesso permitido atualizada.', 'sucesso'); desenharAcesso(area, nd); }).catch(falhou));
+    area.appendChild(h('section', { class: 'cartao' },
+      h('h2', { text: 'Acesso permitido' }),
+      h('p', { class: 'mudo', style: 'margin:8px 0 16px', text: 'E-mails completos ou domínios (ex.: @goiania.go.gov.br) que ficam ativos automaticamente ao criar conta. Os demais aguardam aprovação. A conta proprietária e os administradores estão sempre ativos.' }),
+      campo('E-mails e domínios (um por linha)', acesso, { depois: acesso._contador }), h('div', { class: 'acoes direita', style: 'margin-top:12px' }, salvar)));
+  }
+
+  function desenharUsuarios(area, d) {
+    limparEl(area);
+    const f = Estado.filtros.usuarios;
+    const atualizar = (nd) => { aviso('Alteração registrada.', 'sucesso'); desenharUsuarios(area, nd); };
+    const pend = d.usuarios.filter((u) => u.situacao === 'Pendente');
+    if (pend.length) area.appendChild(h('div', { class: 'alerta atencao', role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: '!' }),
+      h('div', null, h('strong', { text: pend.length + ' pedido(s) de acesso aguardando análise.' }), pend.map((u) => u.nome + ' (' + u.email + ')').join('; ') + '. Antes de liberar, ajuste o perfil e os módulos em "Perfil e módulos", se necessário.')));
+    const busca = h('input', { type: 'search', value: f.texto || '', placeholder: 'Nome ou e-mail' });
+    const sit = selecao(['Ativo', 'Pendente', 'Recusado'], f.situacao, { vazio: 'Todas as situações' });
+    const per = selecao(['Administrador', 'Editor', 'Consulta'], f.perfil, { vazio: 'Todos os perfis' });
+    const aplicar = () => { Object.assign(f, { texto: busca.value.trim(), situacao: sit.value, perfil: per.value }); Estado.paginas.usuarios = null; desenharUsuarios(area, d); };
+    [sit, per].forEach((x) => x.addEventListener('change', aplicar));
+    busca.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicar(); } });
+    const tx = (f.texto || '').toLowerCase();
+    const lista = d.usuarios.filter((u) => (!f.situacao || u.situacao === f.situacao) && (!f.perfil || u.perfil === f.perfil) && (!tx || (u.nome + ' ' + u.email).toLowerCase().indexOf(tx) !== -1));
+    area.appendChild(h('section', { class: 'cartao', 'aria-label': 'Filtros de usuários' }, h('div', { class: 'grade' },
+      h('div', { class: 'c4' }, campo('Buscar', busca)), h('div', { class: 'c3' }, campo('Situação', sit)), h('div', { class: 'c3' }, campo('Perfil', per)),
+      h('div', { class: 'c2', style: 'align-self:end' }, h('button', { type: 'button', class: 'btn institucional', text: 'Filtrar', onclick: aplicar }))),
+    chipsFiltros([{ chave: 'texto', rotulo: 'Busca', valor: f.texto, texto: '"' + f.texto + '"' }, { chave: 'situacao', rotulo: 'Situação', valor: f.situacao, texto: f.situacao }, { chave: 'perfil', rotulo: 'Perfil', valor: f.perfil, texto: f.perfil }],
+      (k) => { delete f[k]; desenharUsuarios(area, d); }, () => { Object.keys(f).forEach((k) => delete f[k]); desenharUsuarios(area, d); })));
+    area.appendChild(h('div', { class: 'linha entre', style: 'margin-bottom:12px' }, h('h2', { text: 'Usuários (' + lista.length + ')' }),
+      h('button', { type: 'button', class: 'btn destaque', text: '+ Novo usuário', onclick: () => modalNovoUsuario(d, atualizar) })));
+    if (!lista.length) { area.appendChild(h('div', { class: 'cartao' }, estadoVazio('filtro', 'Nenhum usuário com esses filtros', 'Revise ou remova os filtros aplicados.'))); return; }
+    const pag = paginar('usuarios', lista.length, () => desenharUsuarios(area, d), [25, 50, 100]);
+    const decidir = (u, situacao, verbo) => confirmar(verbo + ' acesso', h('p', { text: verbo + ' o acesso de ' + u.nome + ' (' + u.email + ')? A decisão fica registrada na Auditoria e pode ser revertida.' }), verbo, situacao === 'Recusado' ? 'perigo-solido' : 'primario')
+      .then((s) => { if (s) chamar('alterarSituacao', { email: u.email, situacao }).then(atualizar).catch(falhou); });
+    area.appendChild(h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Tabela de usuários' }, h('table', null,
+      h('caption', { class: 'sr', text: 'Usuários do sistema' }),
+      h('thead', null, h('tr', null, ['Usuário', 'Lotação', 'Situação', 'Senha', 'Perfil', 'Módulos autorizados para edição', 'Órgãos', 'Ato de designação', 'Último acesso', 'Ações'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('tbody', null, lista.slice(pag.ini, pag.fim).map((u) => {
+        const acoes = [];
+        if (u.situacao === 'Pendente') { acoes.push(h('button', { type: 'button', class: 'btn primario pequeno', onclick: () => decidir(u, 'Ativo', 'Liberar') }, 'Liberar', h('span', { class: 'sr', text: ' ' + u.nome }))); acoes.push(h('button', { type: 'button', class: 'btn perigo pequeno', onclick: () => decidir(u, 'Recusado', 'Recusar') }, 'Recusar', h('span', { class: 'sr', text: ' ' + u.nome }))); }
+        else if (u.situacao === 'Ativo' && u.perfil !== 'Administrador') acoes.push(h('button', { type: 'button', class: 'btn perigo pequeno', onclick: () => decidir(u, 'Recusado', 'Bloquear') }, 'Bloquear', h('span', { class: 'sr', text: ' ' + u.nome })));
+        else if (u.situacao === 'Recusado') acoes.push(h('button', { type: 'button', class: 'btn pequeno', onclick: () => decidir(u, 'Ativo', 'Reativar') }, 'Reativar', h('span', { class: 'sr', text: ' ' + u.nome })));
+        acoes.push(h('button', { type: 'button', class: 'btn pequeno', onclick: () => modalPerfil(u, d, atualizar) }, 'Perfil e módulos', h('span', { class: 'sr', text: ' de ' + u.nome })));
+        if (u.situacao !== 'Recusado') acoes.push(h('button', { type: 'button', class: 'btn pequeno', title: 'Envia ao e-mail do usuário um código para ele mesmo definir a senha',
+          onclick: (e) => confirmar('Enviar código de acesso', h('p', { text: 'Enviar para ' + u.email + ' um código (válido por 6 horas) para ' + u.nome + ' definir a própria senha? A senha atual, se houver, continua valendo até ser trocada. Você não verá o código.' }), 'Enviar código', 'primario')
+            .then((ok) => { if (ok) ocupado(e.target, chamar('enviarCodigoAcesso', { email: u.email })).then((r) => aviso(r.mensagem, 'sucesso')).catch(falhou); }) },
+          'Enviar código de acesso', h('span', { class: 'sr', text: ' para ' + u.nome })));
+        return h('tr', null,
+          h('td', null, h('strong', { text: u.nome }), h('div', { class: 'pequeno mudo', text: u.email }), u.proprietario ? selo('conta proprietária', 'info') : null),
+          h('td', { class: 'pequeno', text: [u.lotacao, u.matricula].filter(Boolean).join(' · ') || NI }),
+          h('td', null, seloSituacao(u.situacao)),
+          h('td', { class: 'pequeno' }, u.temSenha ? 'Definida' : h('span', { class: 'mudo', text: 'Não definida' })), h('td', { text: u.perfil }),
+          h('td', { class: 'pequeno' }, u.perfil === 'Administrador'
+            ? 'Todos os módulos de edição' + (u.modulos.indexOf('ANALISE') !== -1 ? ' + ' + d.modulos.ANALISE : ' (sem ' + d.modulos.ANALISE + ')')
+            : (u.modulos.length ? u.modulos.map((m) => d.modulos[m]).join('; ') : 'Nenhum (somente leitura)')),
+          h('td', { class: 'pequeno', text: u.perfil === 'Administrador' || !u.orgaos.length ? 'Todos' : u.orgaos.join(', ') }),
+          h('td', { class: 'pequeno' }, ni(u.ato)), h('td', { class: 'pequeno nowrap', text: fmtDataHora(u.ultimoAcesso) }),
+          h('td', { class: 'acoes-celula' }, acoes));
+      }))), pag.el));
+  }
+
+  /**
+   * Perfil, módulos e órgãos. Módulos de atribuição explícita (d.explicitos, ex.: ANALISE) também podem ser dados a
+   * administradores — para eles não são implícitos. Consulta não recebe módulos. A conta proprietária é sempre Administrador.
+   */
+  function camposPerfil(u, d) {
+    const explicitos = d.explicitos || ['ANALISE'];
+    const perfil = selecao(['Consulta', 'Editor', 'Administrador'], u ? u.perfil : 'Consulta', { vazio: 'Selecione…', desabilitado: !!(u && u.proprietario) });
+    const mods = Object.keys(d.modulos).map((m) => ({ m, explicito: explicitos.indexOf(m) !== -1, el: h('input', { type: 'checkbox', checked: !!(u && u.modulos.indexOf(m) !== -1) }) }));
+    const orgs = d.orgaos.map((o) => ({ o, el: h('input', { type: 'checkbox', checked: !!(u && u.orgaos.indexOf(o) !== -1) }) }));
+    const ato = h('input', { type: 'text', value: (u && u.ato) || '', placeholder: 'nº SEI do ato de designação' });
+    const linhasMods = mods.map((x) => h('label', { class: 'check' }, x.el, d.modulos[x.m], x.explicito ? h('span', { class: 'selo laranja', style: 'margin-left:8px', text: 'atribuição explícita' }) : null));
+    const blocoMods = h('fieldset', null, h('legend', { text: 'Módulos autorizados' }), linhasMods);
+    const ajudaMods = h('p', { class: 'pequeno mudo', text: '"Análise do monitoramento (parecer)" define quem analisa: somente quem tem este módulo registra Status, Parecer do Analista e Desempenho da Gestão — inclusive administradores.' });
+    const blocoOrgs = h('fieldset', null, h('legend', { text: 'Órgãos (nenhum marcado = todos)' }), h('div', { style: 'columns:3 160px' }, orgs.map((x) => h('label', { class: 'check' }, x.el, x.o))));
+    const explicacao = h('p', { class: 'pequeno mudo' });
+    const vis = () => {
+      const p = perfil.value;
+      blocoMods.hidden = p === 'Consulta' || !p;
+      mods.forEach((x, k) => { linhasMods[k].hidden = p === 'Administrador' && !x.explicito; });
+      blocoOrgs.hidden = p === 'Administrador';
+      explicacao.textContent = { Administrador: 'Administrador: acesso a tudo, inclusive Auditoria, Usuários e perfis e Campos da base. A análise do monitoramento só com o módulo marcado abaixo.',
+        Editor: 'Editor: edita somente os módulos marcados, nos órgãos marcados.', Consulta: 'Consulta: somente leitura; não recebe módulos.' }[p] || '';
+    };
+    perfil.addEventListener('change', vis); vis();
+    return {
+      elementos: [campo('Perfil', perfil, { obrigatorio: true, ajuda: u && u.proprietario ? 'A conta proprietária é sempre Administrador.' : null }), explicacao, blocoMods, ajudaMods, blocoOrgs, campo('Ato de designação (nº SEI)', ato)],
+      valores: () => {
+        const p = perfil.value;
+        const escolhidos = mods.filter((x) => x.el.checked && (p === 'Editor' || (p === 'Administrador' && x.explicito))).map((x) => x.m);
+        return { perfil: p, modulos: p === 'Consulta' ? [] : escolhidos, orgaos: p === 'Administrador' ? [] : orgs.filter((x) => x.el.checked).map((x) => x.o), ato: ato.value };
+      }
+    };
+  }
+
+  function modalPerfil(u, d, atualizar) {
+    const cp = camposPerfil(u, d);
+    modal('Perfil e módulos — ' + u.nome, h('div', { class: 'pilha' }, cp.elementos), [
+      { texto: 'Cancelar' },
+      { texto: 'Salvar', classe: 'primario', acao: (f, b) => ocupado(b, chamar('definirPerfil', Object.assign({ email: u.email }, cp.valores()))).then((nd) => { f(); atualizar(nd); }).catch(falhou) }
+    ], { semFecharFora: true });
+  }
+
+  function modalNovoUsuario(d, atualizar) {
+    const f = { nome: h('input', { type: 'text' }), email: h('input', { type: 'email' }), matricula: h('input', { type: 'text' }), lotacao: h('input', { type: 'text' }) };
+    const cp = camposPerfil(null, d);
+    modal('Novo usuário', h('div', { class: 'pilha' },
+      h('div', { class: 'form-grade' }, campo('Nome completo', f.nome, { obrigatorio: true }), campo('E-mail', f.email, { obrigatorio: true }), campo('Matrícula', f.matricula), campo('Lotação', f.lotacao)),
+      h('div', { class: 'alerta info' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: 'i' }),
+        h('div', { text: 'Sem senha provisória: o usuário recebe por e-mail um código (válido por 6 horas) para definir a própria senha, ou entra com a conta Google. Ninguém — nem o administrador — vê ou define a senha de outra pessoa.' })),
+      cp.elementos), [
+      { texto: 'Cancelar' },
+      { texto: 'Cadastrar', classe: 'primario', acao: (fechar, b) => {
+        const dados = cp.valores(); Object.keys(f).forEach((k) => { dados[k] = f[k].value; });
+        ocupado(b, chamar('criarUsuario', dados)).then((nd) => {
+          fechar(); atualizar(nd);
+          aviso({ enviado: 'Usuário cadastrado. O código para definir a senha foi enviado a ' + dados.email.trim() + '.',
+            simulado: 'Usuário cadastrado. Versão offline: sem envio de e-mail — o usuário define a senha em "Esqueci minha senha".',
+            falhou: 'Usuário cadastrado, mas o e-mail com o código não pôde ser enviado. Use "Enviar código de acesso" mais tarde.' }[nd.convite] || 'Usuário cadastrado.', nd.convite === 'falhou' ? 'erro' : 'sucesso');
+        }).catch(falhou);
+      } }
+    ], { semFecharFora: true });
+  }
+
+  /* =========================================================================
+   *  Campos da base (somente administradores)
+   * ====================================================================== */
+  function telaCampos(pg) {
+    adicionar(pg, [cabecalho('Campos da base', 'Renomear altera o nome da coluna (os dados ficam). Desativar oculta o campo das telas, do modelo de planilha e da validação, sem apagar os dados. Tudo fica na Auditoria e pode ser revertido.')]);
+    const area = h('div', { 'aria-live': 'polite' }, carregandoEl('Carregando campos…'));
+    pg.appendChild(area);
+    focarTitulo();
+    chamar('listarCampos').then((d) => desenharCampos(area, d))
+      .catch((r) => { falhou(r); limparEl(area).appendChild(estadoVazio('falha', 'Não foi possível carregar os campos', r.erro || '', h('button', { type: 'button', class: 'btn', text: 'Tentar de novo', onclick: recarregarTela }))); });
+  }
+
+  function desenharCampos(area, d) {
+    limparEl(area);
+    const f = Estado.filtros.campos;
+    const nomeMod = (m) => (d.modulos.find((x) => x.codigo === m) || {}).nome || m;
+    const atualizar = (nd) => { aviso('Alteração registrada.', 'sucesso'); desenharCampos(area, nd); };
+    const busca = h('input', { type: 'search', value: f.texto || '', placeholder: 'Nome da coluna' });
+    const mod = selecao(d.modulos.map((m) => ({ v: m.codigo, t: m.nome })), f.modulo, { vazio: 'Todos os módulos' });
+    const sit = selecao(['Ativo', 'Desativado'], f.situacao, { vazio: 'Todas as situações' });
+    const aplicar = () => { Object.assign(f, { texto: busca.value.trim(), modulo: mod.value, situacao: sit.value }); desenharCampos(area, d); };
+    [mod, sit].forEach((x) => x.addEventListener('change', aplicar));
+    busca.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); aplicar(); } });
+    const tx = (f.texto || '').toLowerCase();
+    const lista = d.campos.filter((c) => (!f.modulo || c.modulo === f.modulo) && (!f.situacao || (c.ativo ? 'Ativo' : 'Desativado') === f.situacao) && (!tx || c.rotulo.toLowerCase().indexOf(tx) !== -1));
+    area.appendChild(h('section', { class: 'cartao', 'aria-label': 'Filtros de campos' }, h('div', { class: 'grade' },
+      h('div', { class: 'c4' }, campo('Buscar', busca)), h('div', { class: 'c4' }, campo('Módulo', mod)), h('div', { class: 'c2' }, campo('Situação', sit)),
+      h('div', { class: 'c2', style: 'align-self:end' }, h('button', { type: 'button', class: 'btn institucional', text: 'Filtrar', onclick: aplicar }))),
+    chipsFiltros([{ chave: 'texto', rotulo: 'Busca', valor: f.texto, texto: '"' + f.texto + '"' }, { chave: 'modulo', rotulo: 'Módulo', valor: f.modulo, texto: nomeMod(f.modulo) }, { chave: 'situacao', rotulo: 'Situação', valor: f.situacao, texto: f.situacao }],
+      (k) => { delete f[k]; desenharCampos(area, d); }, () => { Object.keys(f).forEach((k) => delete f[k]); desenharCampos(area, d); })));
+    area.appendChild(h('div', { class: 'linha entre', style: 'margin-bottom:12px' }, h('h2', { text: 'Campos (' + lista.length + ' de ' + d.campos.length + ')' }),
+      h('button', { type: 'button', class: 'btn destaque', text: '+ Novo campo', onclick: () => modalCampo(null, d, atualizar) })));
+    if (!lista.length) { area.appendChild(h('div', { class: 'cartao' }, estadoVazio('filtro', 'Nenhum campo com esses filtros', 'Revise ou remova os filtros aplicados.'))); return; }
+    area.appendChild(h('div', { class: 'rolagem', tabindex: '0', role: 'region', 'aria-label': 'Tabela de campos' }, h('table', null,
+      h('caption', { class: 'sr', text: 'Campos da base de dados' }),
+      h('thead', null, h('tr', null, ['#', 'Nome da coluna', 'Tipo', 'Módulo', 'Obrigatório', 'Valores da lista', 'Situação', 'Ações'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('tbody', null, lista.map((cp) => h('tr', null,
+        h('td', { text: cp.ordem }), h('td', null, h('strong', { text: cp.rotulo }), h('div', { class: 'pequeno mudo', text: cp.padrao ? 'campo da aba Nov.26' : 'criado no sistema' })),
+        h('td', { class: 'pequeno', text: d.tipos[cp.tipo] }), h('td', { class: 'pequeno', text: nomeMod(cp.modulo) }),
+        h('td', { text: cp.obrigatorio ? 'Sim' : 'Não' }), h('td', { class: 'pequeno', text: (cp.opcoes || []).join('; ') || '—' }),
+        h('td', null, selo(cp.ativo ? 'Ativo' : 'Desativado', cp.ativo ? 'ok' : 'neutro')),
+        h('td', { class: 'acoes-celula' },
+          h('button', { type: 'button', class: 'btn pequeno', onclick: () => modalCampo(cp, d, atualizar) }, 'Editar', h('span', { class: 'sr', text: ' ' + cp.rotulo })),
+          h('button', { type: 'button', class: 'btn pequeno' + (cp.ativo ? ' perigo' : ''), onclick: () => {
+            const ativar = !cp.ativo;
+            confirmar((ativar ? 'Reativar' : 'Desativar') + ' campo', h('p', { text: ativar ? 'O campo "' + cp.rotulo + '" volta às telas, ao modelo de planilha e à validação.' : 'O campo "' + cp.rotulo + '" sairá das telas, do modelo de planilha e da validação. Os dados são preservados e a ação pode ser revertida.' }),
+              ativar ? 'Reativar' : 'Desativar', ativar ? 'primario' : 'perigo-solido').then((s) => { if (s) chamar('alterarAtivoCampo', { chave: cp.chave, ativo: ativar }).then(atualizar).catch(falhou); });
+          } }, cp.ativo ? 'Desativar' : 'Reativar', h('span', { class: 'sr', text: ' ' + cp.rotulo })))))))));
+  }
+
+  function modalCampo(cp, d, atualizar) {
+    const rotulo = h('input', { type: 'text', value: cp ? cp.rotulo : '', maxlength: '80' });
+    const tipo = h('select', { disabled: !!(cp && (cp.padrao || cp.tipo === 'calculado')) },
+      Object.keys(d.tipos).filter((t) => t !== 'calculado' || (cp && cp.tipo === 'calculado')).map((t) => h('option', { value: t, text: d.tipos[t], selected: !!(cp && cp.tipo === t) })));
+    const modulo = h('select', null, d.modulos.map((m) => h('option', { value: m.codigo, text: m.nome, selected: !!(cp && cp.modulo === m.codigo) })));
+    const obrig = h('input', { type: 'checkbox', checked: !!(cp && cp.obrigatorio), disabled: !!(cp && cp.tipo === 'calculado') });
+    const opcoes = h('textarea', { rows: 5, disabled: !!(cp && cp.chave === 'macroetapa') });
+    opcoes.value = cp ? (cp.opcoes || []).join('\n') : '';
+    const blocoOp = campo('Valores da lista (um por linha)', opcoes, { ajuda: 'Lista controlada: valor fora da lista bloqueia a gravação. Lista sugerida: valor fora da lista é aceito com crítica.' });
+    const vis = () => { blocoOp.hidden = ['lista_controlada', 'lista_sugerida'].indexOf(tipo.value) === -1; };
+    tipo.addEventListener('change', vis); vis();
+    modal(cp ? 'Editar campo' : 'Novo campo', h('div', { class: 'pilha' },
+      campo('Nome da coluna', rotulo, { obrigatorio: true }),
+      campo('Tipo', tipo, { ajuda: cp && cp.padrao ? 'O tipo dos campos da aba Nov.26 é fixo.' : null }),
+      campo('Módulo (permissão de edição)', modulo),
+      h('label', { class: 'check' }, obrig, 'Preenchimento obrigatório'), blocoOp), [
+      { texto: 'Cancelar' },
+      { texto: 'Salvar', classe: 'primario', acao: (f, b) => ocupado(b, chamar('salvarCampo', { chave: cp ? cp.chave : null, rotulo: rotulo.value, tipo: tipo.value, modulo: modulo.value, obrigatorio: obrig.checked, opcoes: opcoes.value }))
+        .then((nd) => { f(); atualizar(nd); }).catch(falhou) }
+    ], { semFecharFora: true });
+  }
+
+  /* =========================================================================
+   *  Início
+   * ====================================================================== */
+  function iniciar() {
+    let ac = false;
+    try { ac = localStorage.getItem('rc_alto_contraste') === '1'; } catch (e) { ac = false; }
+    if (ac) document.body.classList.add('alto-contraste');
+    window.addEventListener('error', (e) => { if (e && e.message && !/ResizeObserver/.test(e.message)) console.error('Erro na página:', e.message); });
+    if (window.MODO_PROTOTIPO && window.inicializarPrototipo_) {
+      try { window.inicializarPrototipo_(); } catch (e) { console.error(e); renderEntrada('Não foi possível preparar os dados do protótipo: ' + e.message); return; }
+    }
+    Promise.all([chamarPublica('configEntrada').catch(() => ({})), lerParametros()]).then(([cfg, par]) => {
+      Estado.config = cfg || {}; Estado.parametros = par || {};
+      if (par && par.g) { entrarComConfirmacaoGoogle(par.g); return; }
+      if (Estado.token) iniciarApp(false); else renderEntrada();
+    });
+  }
+
+  /** Parâmetros do endereço: no Apps Script, os da página /exec (google.script.url); fora dele, os desta página. */
+  function lerParametros() {
+    return new Promise((ok) => {
+      if (window.google && google.script && google.script.url) {
+        let feito = false; const fim = (p) => { if (!feito) { feito = true; ok(p || {}); } };
+        try { google.script.url.getLocation((loc) => fim(loc && loc.parameter)); } catch (e) { fim({}); }
+        setTimeout(() => fim({}), 1500);
+      } else {
+        const p = {}; try { new URLSearchParams(location.search).forEach((v, k) => { p[k] = v; }); } catch (e) { /* sem parâmetros */ } ok(p);
+      }
+    });
+  }
+
+  /** Volta do app "Login Google" com a confirmação assinada (?g=…): troca por uma sessão e limpa o endereço. */
+  function entrarComConfirmacaoGoogle(confirmacao) {
+    try { if (window.google && google.script && google.script.history) google.script.history.replace(null, Estado.parametros.origem === 'portal' ? { origem: 'portal' } : {}, ''); } catch (e) { /* ignora */ }
+    delete Estado.parametros.g;
+    Carga.mostrar('Confirmando a conta Google…');
+    chamarPublica('entrarGoogle', { confirmacao }).then((d) => {
+      if (d.token) { Estado.token = d.token; gravarSessao(d.token); iniciarApp(true); }
+      else if (d.cadastro) renderEntrada(null, 'google', { email: d.email, confirmacao });
+      else renderEntrada(d.mensagem, 'entrar', null, 'sucesso');
+    }).catch((r) => renderEntrada(r.erro));
+  }
+  window.RedeCaptacaoUI = { versao: '2.2.0' };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
+})();
+</script>

@@ -1,0 +1,462 @@
+<style>
+/* =============================================================================
+ * Sistema de Monitoramento da Rede de Captação · Estilo.html · v2.2.0
+ * Design System Visual da Prefeitura de Goiânia — GYN UI v1.1 (23/10/2026): cores oficiais do manual de
+ * marca, tokens --gyn-*, Poppins funcional (incorporada em Ativos.html) com escala 40/36/20/16/14,
+ * container de 1.200 px, grid de 12 colunas, escala de 4 px, raio de 10 px, alvos de 44 px,
+ * foco adaptativo (azul no claro, amarelo no escuro, anel duplo em fundo misto), assinatura horizontal
+ * com mínimo digital de 340 px e área de proteção igual à largura do "O" de GOIÂNIA.
+ * CSS puro, sem dependências externas.
+ * ========================================================================== */
+:root {
+  /* ---- Primitivos de marca (DS v1.1 p. 4-5, 20 — valores oficiais do manual) ---- */
+  --gyn-navy: #002F47; --gyn-orange: #F37021; --gyn-green: #194621; --gyn-yellow: #FFF200;
+  --gyn-secondary-red: #ED1C24; --gyn-secondary-blue: #2484C6; --gyn-secondary-cyan: #44C8F5;
+  --gyn-secondary-green: #266A36; --gyn-secondary-lime: #72BF44; --gyn-secondary-gold: #FFCA32;
+  /* ---- Neutros funcionais (DS p. 5) ---- */
+  --gyn-ink: #2A454A; --gyn-surface: #F2F4F4; --gyn-canvas: #E1E5E7; --gyn-line: #D8DEDE; --gyn-control-border: #58595B; --gyn-white: #FFFFFF;
+  /* ---- Semânticos (DS p. 16 e 20) ---- */
+  --gyn-action-bg: var(--gyn-navy); --gyn-action-fg: #FFFFFF;
+  --gyn-accent-bg: var(--gyn-orange); --gyn-accent-fg: var(--gyn-navy);
+  --gyn-success: #194621; --gyn-error: #C93636; --gyn-warning-bg: #FFF200; --gyn-warning-fg: #002F47;
+  --gyn-info: #002F47; --gyn-link: #002F47;
+  /* ---- Exceções funcionais deste sistema (nome próprio, finalidade e contraste verificado) ----
+     --gyn-ink-2       #556563  texto secundário em branco/superfície (5,9:1 em #FFF; 5,4:1 em #F2F4F4)
+     --gyn-navy-tint   #E6EEF2  fundo de chips, informação e seleção; texto azul oficial (12,1:1)
+     --gyn-orange-tint #FDE9DC  fundo de destaque leve; texto azul oficial (12,0:1)
+     --gyn-success-bg  #E8EFE9  fundo de sucesso; texto verde oficial (9,0:1)
+     --gyn-error-bg    #FBECEC  fundo de erro; texto #A82828 (6,1:1)                                   */
+  --gyn-ink-2: #556563; --gyn-navy-tint: #E6EEF2; --gyn-orange-tint: #FDE9DC; --gyn-success-bg: #E8EFE9; --gyn-error-bg: #FBECEC; --gyn-error-texto: #A82828;
+  /* ---- Estrutura (DS p. 13 e 21) ---- */
+  --gyn-font-ui: Poppins, Inter, "Segoe UI", Arial, sans-serif;
+  --gyn-space-1: 4px; --gyn-space-2: 8px; --gyn-space-3: 12px; --gyn-space-4: 16px; --gyn-space-5: 24px; --gyn-space-6: 32px; --gyn-space-7: 48px; --gyn-space-8: 64px;
+  --gyn-radius: 10px; --gyn-container: 1200px; --gyn-gutter: 24px; --gyn-target-min: 44px;
+  --gyn-brand-min-horizontal: 340px; --gyn-brand-min-vertical: 240px;
+  --gyn-focus-color: #002F47; --gyn-focus-offset: 3px;
+  --shadow-1: 0 2px 8px rgba(0, 47, 71, .08); --shadow-2: 0 14px 40px rgba(0, 47, 71, .18);
+  --r-sm: 5px; --r-md: 8px; --r-pill: 999px;
+  /* atalhos internos da escala de espaçamento */
+  --s1: var(--gyn-space-1); --s2: var(--gyn-space-2); --s3: var(--gyn-space-3); --s4: var(--gyn-space-4);
+  --s5: var(--gyn-space-5); --s6: var(--gyn-space-6); --s7: var(--gyn-space-7); --s8: var(--gyn-space-8);
+  /* Assinatura horizontal (arquivo 800 × 268, sem respiro embutido). Proteção = largura do "O" de GOIÂNIA,
+     medida no próprio arquivo: 101/800 da largura da assinatura (DS p. 8). */
+  --logo-w: var(--gyn-brand-min-horizontal); --logo-o: calc(var(--logo-w) * 101 / 800);
+}
+[data-gyn-theme="dark"], .escuro { --gyn-focus-color: #FFF200; }
+* { box-sizing: border-box; }
+html { font-size: 100%; scroll-padding-top: 88px; }
+/* Escala funcional (DS p. 7): Display 40/48 · H1 36/43 · Subtítulo 20/28 · Corpo 16/25 · Rótulo 14/18 — em rem para ampliação. */
+body { margin: 0; background: var(--gyn-surface); color: var(--gyn-ink); font-family: var(--gyn-font-ui); font-size: 1rem; line-height: 1.5625; }
+h1, h2, h3, h4 { margin: 0; color: var(--gyn-navy); font-weight: 600; }
+.display { font-size: 2.5rem; line-height: 1.2; font-weight: 600; }
+h1 { font-size: 2.25rem; line-height: 1.1944; }
+h2 { font-size: 1.25rem; line-height: 1.4; }
+h3 { font-size: 1.0625rem; line-height: 1.4; } h4 { font-size: 1rem; line-height: 1.4; }
+@media (max-width: 700px) { h1 { font-size: 1.75rem; } .display { font-size: 2rem; } }
+p { margin: 0; }
+a { color: var(--gyn-link); text-decoration: underline; text-underline-offset: 2px; }   /* links em texto mantêm sublinhado */
+a:hover { text-decoration-thickness: 2px; }
+button, input, select, textarea { font: inherit; color: inherit; }
+:focus-visible { outline: 3px solid var(--gyn-focus-color); outline-offset: var(--gyn-focus-offset); }
+/* fundo misto (sobre fotos/gradientes ou elementos que mudam de cor): anel duplo azul + branco (DS p. 21) */
+.gyn-focus-mixed:focus-visible { outline: 3px solid var(--gyn-navy); box-shadow: 0 0 0 3px #FFFFFF; }
+.sr { position: absolute !important; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.oculto, [hidden] { display: none !important; }
+.mudo { color: var(--gyn-ink-2); }
+.pequeno { font-size: .875rem; }
+.nowrap { white-space: nowrap; }
+.container { width: 100%; max-width: var(--gyn-container); margin: 0 auto; padding: 0 var(--s5); }
+@media (max-width: 700px) { .container { padding: 0 var(--s4); } }   /* margens: 16 px no compacto, 24 px nas demais */
+.ni { color: var(--gyn-ink-2); font-style: italic; }                   /* "Não informado": ausência real de dado */
+
+/* ----- pular para o conteúdo ----- */
+.pular { position: fixed; left: var(--s3); top: -80px; z-index: 1000; background: var(--gyn-navy); color: #fff; padding: var(--s3) var(--s4);
+  border-radius: var(--r-md); font-weight: 600; text-decoration: none; }
+.pular:focus { top: var(--s3); outline-color: var(--gyn-yellow); }
+
+/* ----- faixa cromática e cabeçalho institucional ----- */
+.faixa { height: 8px; background: linear-gradient(90deg, var(--gyn-yellow) 0 25%, var(--gyn-orange) 25% 50%, var(--gyn-green) 50% 75%, var(--gyn-navy) 75%); }
+/* O cabeçalho com a assinatura (340 px + proteção) rola com a página; a faixa cromática, a navegação, o usuário e o perfil
+   ficam fixos na barra .nav (sticky), para não ocupar a altura da tela com a marca em tamanho mínimo. */
+.topo { background: #fff; border-bottom: 1px solid var(--gyn-line); }
+.topo-interno { max-width: var(--gyn-container); margin: 0 auto; padding: 0 var(--s5); display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "marca texto" "marca usuario"; align-content: center; column-gap: var(--s4); }
+.marca { display: contents; text-decoration: none; color: var(--gyn-ink); }
+.marca .area-marca { grid-area: marca; align-self: center; }
+.marca .marca-texto { grid-area: texto; align-self: end; }
+/* Assinatura: arquivo oficial, proporção preservada, largura mínima digital de 340 px (horizontal) e área de proteção
+   igual à largura do "O" (--logo-o) em todos os lados. A área de proteção é espaço livre: nada é posicionado nela. */
+.area-marca { --logo-o: calc(var(--logo-w) * 101 / 800); display: block; padding: var(--logo-o); margin-left: calc(-1 * var(--s5)); flex: none; }   /* a margem do contêiner integra a área livre */
+@media (max-width: 700px) { .area-marca { margin-left: calc(-1 * var(--s4)); } }
+.area-marca picture { display: block; }
+/* Proporção vem dos atributos width/height do arquivo (horizontal 800 × 268; vertical 565 × 462 no <source>). */
+.logo-oficial { display: block; width: var(--logo-w); min-width: var(--logo-w); max-width: none; height: auto; }
+.marca-texto { display: flex; flex-direction: column; line-height: 1.3; min-width: 0; padding: var(--s3) 0; }
+.marca-texto strong { font-size: 1.25rem; line-height: 1.4; font-weight: 600; color: var(--gyn-navy); }
+.marca-texto small { font-size: .875rem; color: var(--gyn-ink-2); }
+.usuario { grid-area: usuario; align-self: start; display: flex; align-items: center; gap: var(--s3); flex-wrap: wrap; padding-bottom: var(--s3); }
+.usuario .quem { display: flex; flex-direction: column; line-height: 1.3; font-size: .875rem; }
+.usuario .quem strong { color: var(--gyn-navy); }
+.chip-perfil { display: inline-block; margin-top: 2px; align-self: flex-start; font-size: .75rem; font-weight: 600; background: var(--gyn-orange-tint); color: var(--gyn-navy); border: 1px solid var(--gyn-orange); border-radius: var(--r-pill); padding: 0 10px; }
+.btn-icone { display: inline-flex; align-items: center; justify-content: center; min-width: var(--gyn-target-min); min-height: var(--gyn-target-min); border: 1px solid var(--gyn-control-border);
+  background: #fff; color: var(--gyn-navy); border-radius: var(--gyn-radius); cursor: pointer; font-weight: 600; padding: 0 var(--s3); gap: var(--s2); }
+.btn-icone:hover { text-decoration: underline; border-color: var(--gyn-navy); }
+.btn-icone[aria-pressed="true"] { background: var(--gyn-navy); color: #fff; border-color: var(--gyn-navy); }
+/* Abaixo de 426 px, 340 px + proteção não cabem: assinatura VERTICAL com o mínimo de 240 px (DS v1.1 p. 9).
+   A troca do arquivo é feita pelo <picture>; aqui só a medida: largura 240 px e proteção = "O" da vertical (101/565). */
+@media (max-width: 425px) {
+  .area-marca { --logo-w: var(--gyn-brand-min-vertical); --logo-o: calc(var(--logo-w) * 101 / 565);
+    display: flex; justify-content: center; padding: var(--logo-o) 0; margin-left: 0; width: 100%; }
+  /* no cabeçalho, a área livre lateral vai até a borda da tela: (largura da tela − 240) ÷ 2 ≥ "O" a partir de 326 px */
+  .topo-interno .area-marca { margin-left: calc(-1 * var(--s4)); margin-right: calc(-1 * var(--s4)); width: auto; }
+}
+@media (max-width: 960px) {
+  .topo-interno { padding: 0 var(--s4); grid-template-columns: minmax(0, 1fr); grid-template-areas: "marca" "texto" "usuario"; }
+  .marca .marca-texto { padding-top: 0; }
+}
+
+/* ----- barra fixa: faixa cromática + navegação + identificação compacta (sistema, usuário, perfil) ----- */
+.nav { position: sticky; top: 0; z-index: 60; background: #fff; border-bottom: 1px solid var(--gyn-line); box-shadow: 0 1px 0 rgba(0,0,0,.02); }
+.nav .container { display: flex; align-items: stretch; gap: var(--s4); }
+.nav ul { list-style: none; margin: 0; padding: 0; display: flex; gap: var(--s1); overflow-x: auto; scrollbar-width: thin; flex: 1; min-width: 0; }
+.nav a { display: flex; align-items: center; gap: 6px; min-height: 52px; padding: 0 10px; color: var(--gyn-navy); text-decoration: none; font-weight: 600;
+  font-size: .9375rem; border-bottom: 4px solid transparent; white-space: nowrap; }
+.nav a:hover { text-decoration: underline; }
+.nav a[aria-current="page"] { border-bottom-color: var(--gyn-orange); }
+.nav .restrito { font-size: .6875rem; font-weight: 600; letter-spacing: .04em; background: var(--gyn-navy-tint); color: var(--gyn-navy); border-radius: 4px; padding: 0 6px; }
+.nav .ident { display: flex; align-items: center; gap: var(--s2); flex: none; font-size: .8125rem; color: var(--gyn-ink-2); }
+.nav .ident strong { color: var(--gyn-navy); }
+@media (max-width: 1399px) { .nav .ident { display: none; } }
+/* quando a barra está fixa no topo, a faixa cromática a acompanha */
+.nav.fixa::before { content: ""; display: block; height: 6px; background: linear-gradient(90deg, var(--gyn-yellow) 0 25%, var(--gyn-orange) 25% 50%, var(--gyn-green) 50% 75%, var(--gyn-navy) 75%); }
+.faixa-offline { background: var(--gyn-yellow); color: var(--gyn-navy); font-size: .875rem; font-weight: 600; text-align: center; padding: var(--s2) var(--s4); }
+main { padding: var(--s6) 0 var(--s8); min-height: 60vh; }
+main:focus { outline: none; }
+/* títulos que recebem foco por programa (troca de página, voltar ao topo) não são controles: sem contorno de foco */
+h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus { outline: none; }
+
+/* ----- rodapé ----- */
+.rodape { background: var(--gyn-navy); color: #fff; font-size: .875rem; }
+.rodape .container { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s5); padding-top: var(--s6); padding-bottom: var(--s6); }
+.rodape strong { color: #fff; }
+.rodape a { color: #fff; }
+@media (max-width: 700px) { .rodape .container { flex-direction: column; align-items: flex-start; } }
+
+/* ----- cabeçalho de página, migalhas ----- */
+.cab-pagina { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--s4); margin-bottom: var(--s5); }
+.cab-pagina .sub { margin-top: var(--s2); color: var(--gyn-ink-2); max-width: 760px; }
+.kicker { font-size: .75rem; text-transform: uppercase; letter-spacing: .14em; color: var(--gyn-navy); font-weight: 700; }
+.migalhas { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; font-size: .875rem; margin-bottom: var(--s3); }
+.migalhas span[aria-hidden] { color: var(--gyn-ink-2); }
+
+/* ----- botões (DS seção 05) ----- */
+/* Tipos (DS p. 14): Principal = branco sobre azul oficial · Destaque = azul sobre laranja (branco no laranja não atinge 4,5:1)
+   · Contorno = azul sobre branco · Sucesso = branco sobre verde oficial · Erro funcional #C93636.
+   Hover/pressionado: muda borda ou sublinhado, sem deslocar o layout. Uma ação principal por contexto. */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: var(--s2); min-height: var(--gyn-target-min); min-width: var(--gyn-target-min); padding: 9px 20px;
+  border-radius: var(--r-pill); border: 2px solid var(--gyn-navy); background: #fff; color: var(--gyn-navy); font-weight: 600; font-size: .9375rem;
+  cursor: pointer; text-decoration: none; line-height: 1.2; white-space: nowrap; }
+.btn:hover { text-decoration: underline; text-underline-offset: 3px; }
+.btn:active { box-shadow: inset 0 0 0 2px currentColor; }
+.btn.primario { background: var(--gyn-action-bg); border-color: var(--gyn-action-bg); color: var(--gyn-action-fg); }
+.btn.destaque { background: var(--gyn-accent-bg); border-color: var(--gyn-accent-bg); color: var(--gyn-accent-fg); }
+.btn.destaque:hover { border-color: var(--gyn-navy); }
+.btn.sucesso { background: var(--gyn-success); border-color: var(--gyn-success); color: #fff; }
+.btn.institucional { background: #fff; border-color: var(--gyn-navy); color: var(--gyn-navy); }    /* contorno (ação secundária) */
+.btn.perigo { border-color: var(--gyn-error); color: var(--gyn-error); background: #fff; }
+.btn.perigo-solido { border-color: var(--gyn-error); background: var(--gyn-error); color: #fff; }
+.btn.link { border-color: transparent; background: transparent; text-decoration: underline; padding: 0 var(--s2); color: var(--gyn-link); }
+.btn.pequeno { min-height: var(--gyn-target-min); padding: 6px 14px; font-size: .875rem; }
+/* Desabilitado: além da cor, borda tracejada e ícone de bloqueio; o motivo é informado (title, texto para leitor e aviso ao acionar). */
+.btn[disabled], .btn[aria-disabled="true"] { cursor: not-allowed; border-style: dashed; background: var(--gyn-surface); color: var(--gyn-ink-2); border-color: var(--gyn-control-border); text-decoration: none; }
+.btn[aria-disabled="true"]::before { content: "🔒"; font-size: .75em; filter: grayscale(1); }
+/* Carregando: mantém a largura, indica progresso e impede envio duplicado (o anúncio vai para #anuncio, sem roubar o foco). */
+.btn.ocupado { position: relative; color: transparent !important; }
+.btn.ocupado::after { content: ""; position: absolute; width: 18px; height: 18px; border-radius: 50%; border: 3px solid currentColor; border-color: var(--gyn-navy); border-right-color: transparent; animation: girar .8s linear infinite; }
+.btn.primario.ocupado::after, .btn.sucesso.ocupado::after, .btn.perigo-solido.ocupado::after { border-color: #fff; border-right-color: transparent; }
+@keyframes girar { to { transform: rotate(360deg); } }
+.acoes { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; }
+.acoes.direita { justify-content: flex-end; }
+
+/* ----- cartões e grid de 12 colunas ----- */
+.cartao { background: #fff; border: 1px solid var(--gyn-line); border-radius: var(--gyn-radius); box-shadow: var(--shadow-1); padding: var(--s5); margin-bottom: var(--s5); min-width: 0; }
+.cartao > h2 + *, .cartao > h3 + * { margin-top: var(--s4); }
+.grade { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--s4) var(--s5); }
+.grade > * { min-width: 0; }
+.c12 { grid-column: span 12; } .c9 { grid-column: span 9; } .c8 { grid-column: span 8; } .c6 { grid-column: span 6; } .c4 { grid-column: span 4; } .c3 { grid-column: span 3; } .c2 { grid-column: span 2; }
+@media (max-width: 960px) { .c9, .c8, .c6 { grid-column: span 12; } .c4, .c3 { grid-column: span 6; } .c2 { grid-column: span 4; } }
+@media (max-width: 700px) { .c4, .c3, .c2 { grid-column: span 12; } }
+.pilha { display: flex; flex-direction: column; gap: var(--s4); }
+.linha { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: flex-end; }
+.linha.entre { justify-content: space-between; align-items: center; }
+
+/* ----- formulários (DS: rótulo persistente, ajuda, erro associado) ----- */
+.campo { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.campo > label, .campo > .rotulo, .campo legend { font-size: .875rem; font-weight: 600; line-height: 1.2857; color: var(--gyn-navy); }   /* rótulo 14/18 · 600 */
+.rotulo { font-size: .875rem; font-weight: 600; color: var(--gyn-navy); }
+.obrigatorio { color: var(--gyn-error); margin-left: 2px; }
+.controle, .campo input:not([type=checkbox]):not([type=radio]), .campo select, .campo textarea {
+  width: 100%; min-height: 48px; border: 1px solid var(--gyn-control-border); border-radius: var(--gyn-radius); background: #fff; padding: 10px 13px; color: var(--gyn-ink); font-size: 1rem; }
+.campo textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
+.campo input:hover, .campo select:hover, .campo textarea:hover { border-color: var(--gyn-navy); }
+/* Foco: contorno azul de 3 px (indicador principal); a borda laranja é só acento (DS p. 15). */
+.campo input:focus, .campo select:focus, .campo textarea:focus { border-color: var(--gyn-orange); outline: 3px solid var(--gyn-focus-color); outline-offset: 3px; }
+.campo input:disabled, .campo select:disabled, .campo textarea:disabled, .campo input[readonly] { background: var(--gyn-surface); color: var(--gyn-ink-2); border-color: var(--gyn-control-border); border-style: dashed; cursor: not-allowed; }
+.campo .ajuda { font-size: .8125rem; color: var(--gyn-ink-2); }
+.campo .contador { font-size: .8125rem; color: var(--gyn-ink-2); }
+.campo .contador.limite { color: var(--gyn-error); font-weight: 600; }
+.campo [aria-invalid="true"] { border: 2px solid var(--gyn-error) !important; }
+.campo .erro-campo { color: var(--gyn-error); font-size: .875rem; font-weight: 600; }
+.campo .erro-campo::before { content: "Erro: "; }
+.campo .alerta-campo { color: var(--gyn-warning-fg); background: var(--gyn-warning-bg); padding: 0 4px; align-self: flex-start; font-size: .875rem; font-weight: 600; }
+.campo .alerta-campo::before { content: "Atenção: "; }
+.campo .cadeado { font-weight: 400; font-size: .75rem; color: var(--gyn-ink-2); }
+.form-grade { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s4) var(--s5); }
+.form-grade .largo { grid-column: 1 / -1; }
+@media (max-width: 700px) { .form-grade { grid-template-columns: 1fr; } }
+.check { display: flex; align-items: center; gap: var(--s2); min-height: var(--gyn-target-min); cursor: pointer; }
+.check input { width: 22px; height: 22px; accent-color: var(--gyn-navy); flex: none; }
+fieldset { border: 1px solid var(--gyn-line); border-radius: var(--gyn-radius); padding: var(--s3) var(--s4); margin: 0; min-width: 0; }
+.campo-com-info { display: flex; gap: var(--s2); align-items: center; }
+.campo-com-info select { flex: 1; }
+.info-btn { flex: none; width: var(--gyn-target-min); height: var(--gyn-target-min); border-radius: 50%; border: 2px solid var(--gyn-info); background: var(--gyn-navy-tint); color: var(--gyn-info); font-weight: 700; cursor: pointer; }
+.interruptor { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--gyn-target-min); border: 1px solid var(--gyn-control-border); border-radius: var(--r-pill); background: #fff; padding: 4px 14px 4px 4px; cursor: pointer; font-weight: 600; }
+.interruptor .trilho { width: 44px; height: 26px; border-radius: 13px; background: var(--gyn-control-border); position: relative; transition: background .15s; }
+.interruptor .trilho::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.3); transition: left .15s; }
+.interruptor[aria-checked="true"] .trilho { background: var(--gyn-green); }
+.interruptor[aria-checked="true"] .trilho::after { left: 21px; }
+.interruptor .estado { min-width: 2.5em; text-align: left; }
+.interruptor:disabled { cursor: not-allowed; border-style: dashed; background: var(--gyn-surface); }
+
+/* ----- alertas (DS p. 16): título + texto + sinal; sucesso verde, atenção azul em amarelo, erro #C93636, informação azul ----- */
+.alerta { display: flex; gap: var(--s3); padding: 14px 16px; border-radius: var(--gyn-radius); color: var(--gyn-ink); border-left: 4px solid; margin: 0 0 var(--s4); font-size: .9375rem; }
+.alerta > .ic { flex: none; font-weight: 800; }
+.alerta strong { display: block; }
+.alerta ul { margin: var(--s1) 0 0; padding-left: 20px; }
+.alerta.sucesso { background: var(--gyn-success-bg); border-color: var(--gyn-success); }
+.alerta.atencao { background: var(--gyn-warning-bg); border-color: var(--gyn-warning-fg); color: var(--gyn-warning-fg); }
+.alerta.erro { background: var(--gyn-error-bg); border-color: var(--gyn-error); }
+.alerta.info { background: var(--gyn-navy-tint); border-color: var(--gyn-info); }
+.alerta a { font-weight: 600; }
+
+/* ----- selos de situação (cor nunca sozinha: sempre com texto) ----- */
+.selo { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: var(--r-pill); font-size: .8125rem; font-weight: 600; white-space: nowrap; border: 1px solid transparent; line-height: 1.3; }
+.selo::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex: none; }
+.selo.ok { background: var(--gyn-success-bg); color: var(--gyn-success); border-color: var(--gyn-success); }
+.selo.atencao { background: var(--gyn-warning-bg); color: var(--gyn-warning-fg); border-color: var(--gyn-warning-fg); }
+.selo.erro { background: var(--gyn-error-bg); color: var(--gyn-error-texto); border-color: var(--gyn-error); }
+.selo.info { background: var(--gyn-navy-tint); color: var(--gyn-navy); border-color: var(--gyn-navy); }
+.selo.neutro { background: var(--gyn-surface); color: var(--gyn-ink-2); border-color: var(--gyn-line); border-style: dashed; }
+.selo.laranja { background: var(--gyn-orange-tint); color: var(--gyn-navy); border-color: var(--gyn-orange); }
+.aviso-dado { color: var(--gyn-navy); font-size: .8125rem; font-weight: 600; }
+.original { color: var(--gyn-ink-2); font-size: .8125rem; }
+
+/* ----- tabelas e paginação ----- */
+.rolagem { overflow-x: auto; border: 1px solid var(--gyn-line); border-radius: var(--gyn-radius); background: #fff; position: relative; }
+.rolagem:focus-visible { outline-offset: 0; }
+table { border-collapse: collapse; width: 100%; font-size: .9375rem; }
+th, td { padding: var(--s3) var(--s4); text-align: left; vertical-align: top; border-bottom: 1px solid var(--gyn-line); }
+thead th { font-size: .8125rem; font-weight: 600; color: var(--gyn-navy); background: var(--gyn-surface); white-space: nowrap; position: sticky; top: 0; z-index: 1; }
+td.num, th.num { text-align: right; white-space: nowrap; }
+tbody tr.clicavel { cursor: pointer; }
+tbody tr.clicavel:hover td { background: var(--gyn-navy-tint); }
+tr.revertida td { color: var(--gyn-ink-2); }
+td.acoes-celula { white-space: nowrap; }
+td.acoes-celula .btn { margin: 0 var(--s1) var(--s1) 0; }
+.paginacao { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3) var(--s4); font-size: .875rem; border-top: 1px solid var(--gyn-line); background: #fff; }
+.paginacao .linha { align-items: center; }
+.paginacao select, .paginacao input { min-height: var(--gyn-target-min); border: 1px solid var(--gyn-control-border); border-radius: var(--r-md); padding: 4px 8px; background: #fff; }
+.paginacao input { width: 64px; }
+.paginacao .btn { min-height: 44px; min-width: 44px; padding: 0 10px; font-size: 1.35rem; line-height: 1; }
+.tabela-agrupada thead tr.grupos th { text-align: center; font-size: .8125rem; color: var(--gyn-navy); }
+/* grupos: fases em sequência estável — neutro (detalhes), quente (planejado/início) e fria (entrega/conclusão), com rótulo textual */
+.tabela-agrupada .g-det { background: var(--gyn-canvas); } .tabela-agrupada .g-prazo { background: var(--gyn-orange-tint); } .tabela-agrupada .g-entrega { background: var(--gyn-success-bg); }
+.diff td:nth-child(2) { color: var(--gyn-error); } .diff td:nth-child(3) { color: var(--gyn-success); }
+pre.json { background: var(--gyn-surface); padding: var(--s3); border-radius: var(--r-md); max-height: 280px; overflow: auto; font-size: .8125rem; white-space: pre-wrap; margin: 0; }
+
+/* ----- filtros ativos (itens removíveis) ----- */
+.filtros-ativos { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; margin: var(--s3) 0 0; }
+.chip-filtro { display: inline-flex; align-items: center; gap: 6px; min-height: var(--gyn-target-min); padding: 0 0 0 12px; border-radius: var(--r-pill); background: var(--gyn-navy-tint); color: var(--gyn-navy); font-size: .8125rem; font-weight: 600; border: 1px solid var(--gyn-navy); }
+.chip-filtro button { border: 0; background: transparent; cursor: pointer; width: 28px; height: 28px; border-radius: 50%; font-weight: 700; color: var(--gyn-navy); }
+.chip-filtro button { width: var(--gyn-target-min) !important; height: var(--gyn-target-min) !important; }
+.chip-filtro button:hover { background: #fff; }
+
+/* ----- estados vazios (4 situações do DS) ----- */
+.vazio { text-align: center; padding: var(--s7) var(--s5); color: var(--gyn-ink); }
+.vazio .ic { display: inline-grid; place-items: center; width: 56px; height: 56px; border-radius: 50%; background: var(--gyn-surface); color: var(--gyn-navy); font-size: 1.5rem; font-weight: 700; margin-bottom: var(--s3); }
+.vazio h3 { margin-bottom: var(--s2); }
+.vazio p { color: var(--gyn-ink-2); max-width: 520px; margin: 0 auto var(--s4); }
+.vazio.falha .ic { background: var(--gyn-error-bg); color: var(--gyn-error); }
+.vazio.restrito .ic { background: var(--gyn-warning-bg); color: var(--gyn-navy); }
+td.vazio-celula { text-align: center; color: var(--gyn-ink-2); padding: var(--s5); }
+
+/* ----- carregamento local (skeleton) ----- */
+.esqueleto { display: grid; gap: var(--s3); padding: var(--s4); }
+.esqueleto i { display: block; height: 14px; border-radius: 7px; background: linear-gradient(90deg, var(--gyn-canvas) 25%, var(--gyn-surface) 50%, var(--gyn-canvas) 75%); background-size: 200% 100%; animation: brilho 1.2s linear infinite; }
+.esqueleto i:nth-child(2n) { width: 80%; } .esqueleto i:nth-child(3n) { width: 60%; }
+@keyframes brilho { to { background-position: -200% 0; } }
+
+/* ----- etapas do monitoramento (stepper) ----- */
+.barra-acoes { position: sticky; top: 60px; z-index: 40; background: rgba(242, 244, 244, .96); padding: var(--s3) 0; margin-bottom: var(--s4); border-bottom: 1px solid var(--gyn-line); }
+@media (max-width: 700px) { .barra-acoes { position: static; } }
+.etapas { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s2); list-style: none; margin: 0 0 var(--s4); padding: 0; }
+.etapas button { width: 100%; display: flex; align-items: center; gap: var(--s3); text-align: left; min-height: 60px; padding: var(--s2) var(--s3); border: 1px solid var(--gyn-line);
+  border-radius: var(--gyn-radius); background: #fff; color: var(--gyn-navy); cursor: pointer; font-weight: 600; }
+.etapas button:hover { border-color: var(--gyn-orange); }
+.etapas button[aria-selected="true"] { background: var(--gyn-navy); color: #fff; border-color: var(--gyn-navy); }
+.etapas .num { flex: none; display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--gyn-navy-tint); color: var(--gyn-navy); font-weight: 700; }
+.etapas button[aria-selected="true"] .num { background: var(--gyn-orange); color: var(--gyn-navy); }
+.etapas .det { display: block; font-size: .75rem; font-weight: 400; opacity: .9; }
+@media (max-width: 700px) { .etapas { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.rodape-analise { background: var(--gyn-surface); border: 1px dashed var(--gyn-control-border); }
+.rodape-analise h3 { display: flex; gap: var(--s2); align-items: center; flex-wrap: wrap; }
+
+/* ----- indicadores ----- */
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: var(--s4); }
+.kpi { background: var(--gyn-navy); color: #fff; border-radius: var(--gyn-radius); padding: var(--s4) var(--s5); display: flex; flex-direction: column; gap: var(--s1); min-height: 132px; }
+.kpi .rot { font-size: .875rem; }
+.kpi .val { font-size: 2rem; font-weight: 600; line-height: 1.2; color: var(--gyn-yellow); }
+.kpi .det { font-size: .8125rem; color: #FFFFFF; }
+.atinge { color: var(--gyn-success); font-weight: 600; }
+.nao-atinge { color: var(--gyn-error); font-weight: 600; }
+
+/* ----- ficha do registro ----- */
+.ficha { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 0 var(--s5); }
+.ficha .item { padding: var(--s3) 0; border-bottom: 1px solid var(--gyn-line); }
+.ficha .item.largo { grid-column: 1 / -1; }
+.ficha .valor { white-space: pre-wrap; word-break: break-word; }
+.ficha .resp { font-size: .8125rem; color: var(--gyn-ink-2); margin-top: 2px; }
+
+/* ----- abas internas (Usuários e perfis) ----- */
+.abas { display: flex; flex-wrap: wrap; gap: var(--s1); border-bottom: 1px solid var(--gyn-line); margin-bottom: var(--s5); }
+.abas a { min-height: var(--gyn-target-min); display: flex; align-items: center; padding: 0 var(--s4); text-decoration: none; font-weight: 600; color: var(--gyn-navy); border-bottom: 4px solid transparent; }
+.abas a[aria-current="page"] { border-bottom-color: var(--gyn-orange); }
+.abas a:hover { background: var(--gyn-orange-tint); }
+
+/* ----- envio de arquivo (DS p. 15) ----- */
+.zona-envio { border: 2px dashed var(--gyn-control-border); border-radius: var(--gyn-radius); background: var(--gyn-surface); padding: var(--s5); text-align: center; display: flex; flex-direction: column; align-items: center; gap: var(--s2); }
+.zona-envio.arrastando { border-color: var(--gyn-navy); border-style: solid; background: var(--gyn-navy-tint); }
+.zona-envio .titulo-envio { font-weight: 600; color: var(--gyn-navy); }
+.zona-envio .estado-envio:empty { display: none; }
+.zona-envio .estado-envio { font-weight: 600; padding: var(--s2) var(--s3); border-radius: var(--r-md); }
+.zona-envio.lendo .estado-envio { background: var(--gyn-navy-tint); color: var(--gyn-navy); }
+.zona-envio.lido .estado-envio { background: var(--gyn-warning-bg); color: var(--gyn-warning-fg); }
+.zona-envio.ok .estado-envio { background: var(--gyn-success-bg); color: var(--gyn-success); }
+.zona-envio.falha { border-color: var(--gyn-error); }
+.zona-envio.falha .estado-envio { background: var(--gyn-error-bg); color: var(--gyn-error-texto); }
+
+/* ----- passos da importação ----- */
+.passos { counter-reset: passo; }
+.passo > h2::before { counter-increment: passo; content: counter(passo); display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--gyn-orange); color: var(--gyn-navy); font-size: .875rem; margin-right: var(--s2); vertical-align: 2px; }
+.resumo-import { display: flex; gap: var(--s2); flex-wrap: wrap; margin: var(--s3) 0; }
+
+/* ----- janela modal (DS: dialog) ----- */
+.fundo-modal { position: fixed; inset: 0; background: rgba(0, 30, 47, .72); display: flex; align-items: flex-start; justify-content: center; padding: var(--s6) var(--s4); z-index: 200; overflow-y: auto; }
+.modal { background: #fff; border-radius: var(--gyn-radius); width: 100%; max-width: 640px; box-shadow: var(--shadow-2); margin: auto 0; color: var(--gyn-ink); }
+.modal.largo { max-width: 1100px; }
+.modal-cab { display: flex; justify-content: space-between; align-items: center; gap: var(--s3); padding: 18px 22px; border-bottom: 1px solid var(--gyn-line); }
+.modal-cab .fechar { border: 0; background: transparent; width: var(--gyn-target-min); height: var(--gyn-target-min); border-radius: 50%; font-size: 1.5rem; cursor: pointer; color: var(--gyn-ink); }
+.modal-cab .fechar:hover { background: var(--gyn-surface); }
+.modal-corpo { padding: 18px 22px; }
+.modal-rodape { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s2); padding: 14px 22px; border-top: 1px solid var(--gyn-line); }
+body.modal-aberto { overflow: hidden; }
+/* 431–700 px e abaixo: a janela vira folha inferior (DS p. 13), com rolagem própria */
+@media (max-width: 700px) {
+  .fundo-modal { align-items: flex-end; padding: var(--s4) 0 0; }
+  .modal { border-radius: var(--gyn-radius) var(--gyn-radius) 0 0; max-height: calc(100vh - 16px); display: flex; flex-direction: column; margin: 0; }
+  .modal-corpo { overflow-y: auto; }
+  .modal-rodape .btn { flex: 1 1 auto; }
+}
+@media (max-width: 430px) { .acoes:not(.direita) > .btn { flex: 1 1 100%; } }   /* celular compacto: ações em largura total */
+
+/* ----- notificações (toast) ----- */
+#avisos { position: fixed; right: var(--s4); bottom: var(--s4); z-index: 300; display: flex; flex-direction: column; gap: var(--s2); max-width: min(440px, calc(100vw - 32px)); }
+.toast { display: flex; gap: var(--s3); align-items: flex-start; background: var(--gyn-navy); color: #fff; padding: 12px 16px; border-radius: var(--gyn-radius); box-shadow: var(--shadow-2); font-size: .9375rem; }
+.toast.erro { background: #fff; color: var(--gyn-error); border: 2px solid var(--gyn-error); }
+.toast.sucesso { border-left: 6px solid var(--gyn-green); }
+.toast button { margin-left: auto; border: 0; background: transparent; color: inherit; cursor: pointer; font-size: 1.25rem; line-height: 1; min-width: 32px; min-height: 32px; border-radius: 50%; }
+
+/* ----- ação flutuante: voltar ao topo (48 px, foco 3 px) ----- */
+.btn-topo { position: fixed; right: var(--s5); bottom: var(--s5); z-index: 90; display: inline-flex; align-items: center; gap: var(--s2); min-height: 48px; min-width: 48px;
+  padding: 0 18px 0 14px; border-radius: var(--r-pill); border: 2px solid var(--gyn-navy); background: var(--gyn-navy); color: #fff; font-weight: 700; cursor: pointer;
+  box-shadow: 0 4px 14px rgba(0, 46, 71, .28); }
+.btn-topo:hover { text-decoration: underline; }
+.btn-topo:focus-visible { outline: 3px solid var(--gyn-navy); outline-offset: 3px; box-shadow: 0 0 0 3px #fff; }   /* fundo misto: anel duplo */
+@media (max-width: 700px) { .btn-topo { right: var(--s3); bottom: var(--s3); width: 48px; height: 48px; padding: 0; justify-content: center; } .btn-topo .rot { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+body.com-toast .btn-topo { bottom: 96px; }
+
+/* ----- tela de entrada (login) ----- */
+.tela-login { min-height: 100vh; display: flex; flex-direction: column; }
+.tela-login .corpo { flex: 1; display: flex; flex-wrap: wrap; }
+.tela-login .apresentacao { flex: 1 1 420px; background: var(--gyn-navy); color: #fff; padding: var(--s7) var(--s6);
+  display: flex; flex-direction: column; justify-content: center; gap: var(--s4); position: relative; overflow: hidden; }
+/* (sem grafismo decorativo no painel: a área de proteção da assinatura deve ficar livre de qualquer elemento — DS p. 8) */
+.tela-login .apresentacao h1 { color: #fff; font-size: 2.5rem; line-height: 1.2; }   /* Display 40/48 */
+@media (max-width: 700px) { .tela-login .apresentacao h1 { font-size: 2rem; } }
+.tela-login .apresentacao .eyebrow { display: inline-flex; align-items: center; gap: var(--s2); font-size: .75rem; text-transform: uppercase; letter-spacing: .16em; font-weight: 600; color: var(--gyn-yellow); }
+.tela-login .apresentacao .eyebrow::before { content: ""; width: 30px; height: 3px; background: var(--gyn-orange); }
+.tela-login .apresentacao p { color: #fff; max-width: 520px; }
+.tela-login .formulario { flex: 1 1 420px; display: flex; align-items: center; justify-content: center; padding: var(--s7) var(--s4); background: #fff; }
+.tela-login .caixa { width: 100%; max-width: 440px; display: flex; flex-direction: column; gap: var(--s4); }
+.tela-login .link-texto { background: none; border: 0; padding: 6px 2px; min-height: 32px; font: inherit; font-weight: 600; color: var(--gyn-link); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.tela-login .link-texto:hover { color: var(--gyn-navy); }
+.tela-login h3 { margin: 0; font-size: 1.05rem; color: var(--gyn-navy); }
+.tela-login .ou { display: flex; align-items: center; gap: var(--s2); color: var(--gyn-ink); font-size: .85rem; }
+.tela-login .ou::before, .tela-login .ou::after { content: ''; flex: 1; border-top: 1px solid var(--gyn-line); }
+.btn.google { background: #fff; color: var(--gyn-navy); border-color: var(--gyn-navy); justify-content: center; gap: var(--s2); text-decoration: none; }
+.btn.google .g { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gyn-navy); color: #fff; font-weight: 700; font-size: .85rem; }
+.btn.google:hover { background: var(--gyn-navy-tint); }
+body.alto-contraste .tela-login .link-texto { color: var(--gyn-yellow) !important; }
+body.alto-contraste .btn.google { background: #000 !important; color: var(--gyn-yellow) !important; border-color: var(--gyn-yellow) !important; }
+.tela-login .abas-login { display: flex; gap: var(--s1); background: var(--gyn-surface); padding: 5px; border-radius: var(--r-pill); }
+.tela-login .abas-login button { flex: 1; border: 0; border-radius: var(--r-pill); background: transparent; padding: 10px; font-weight: 700; cursor: pointer; color: var(--gyn-ink); min-height: var(--gyn-target-min); }
+.tela-login .abas-login button[aria-selected="true"] { background: var(--gyn-orange); color: var(--gyn-navy); box-shadow: var(--shadow-1); }
+.demo button { margin: var(--s1) var(--s1) 0 0; }
+
+/* ----- tela de carregamento (DS seção 10 — Conecta SECAP) ----- */
+.carga { position: fixed; inset: 0; z-index: 2000; display: grid; place-items: center; padding: var(--s5) var(--s4); background: var(--gyn-navy); color: #fff; opacity: 1; transition: opacity .45s ease, visibility .45s ease; overflow: hidden; }
+.carga::before { content: ""; position: absolute; inset: 0 0 auto; height: 8px; background: linear-gradient(90deg, var(--gyn-yellow) 0 25%, var(--gyn-orange) 25% 50%, var(--gyn-green) 50% 75%, #fff 75% 100%); }
+.carga.saindo { opacity: 0; visibility: hidden; }
+.carga .cartao-carga { width: min(420px, 100%); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 20px; }
+.carga .area-marca { margin: 0 auto; }
+.carga .anel { width: 56px; height: 56px; border-radius: 50%; border: 5px solid rgba(255, 255, 255, .18); border-top-color: var(--gyn-orange); border-right-color: var(--gyn-yellow); animation: girar 1s linear infinite; }
+.carga .etapa { font-weight: 600; color: var(--gyn-yellow); }
+/* passo-carga: mensagem do passo atual */
+.carga .passo-carga { color: #fff; min-height: 1.5em; }
+.carga .barra { width: 100%; height: 6px; background: rgba(255, 255, 255, .16); border-radius: 3px; overflow: hidden; }
+.carga .barra i { display: block; height: 100%; width: 8%; background: var(--gyn-orange); border-radius: 3px; transition: width .4s ease; }
+
+/* ----- movimento reduzido ----- */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: 0s !important; animation-iteration-count: 1 !important; }
+}
+
+/* ----- alto contraste (DS: botão ◐ no cabeçalho) ----- */
+body.alto-contraste { --gyn-surface: #000; --gyn-canvas: #000; --gyn-ink: #fff; --gyn-ink-2: #f0f0f0; --gyn-control-border: #fff; --gyn-line: #fff; --gyn-white: #000;
+  --gyn-navy: #fff; --gyn-link: #FFF200; --gyn-info: #fff; --gyn-navy-tint: #000; --gyn-orange-tint: #000; --gyn-focus-color: #FFF200;
+  --gyn-success: #fff; --gyn-success-bg: #000; --gyn-warning-bg: #000; --gyn-warning-fg: #FFF200; --gyn-error-bg: #000; --gyn-error: #ff8a8a; --gyn-error-texto: #ff8a8a;
+  --gyn-action-bg: #FFF200; --gyn-action-fg: #000; background: #000; color: #fff; }
+body.alto-contraste .topo, body.alto-contraste .nav, body.alto-contraste .cartao, body.alto-contraste .modal, body.alto-contraste .rolagem,
+body.alto-contraste .paginacao, body.alto-contraste thead th, body.alto-contraste .barra-acoes, body.alto-contraste .tela-login .formulario,
+body.alto-contraste .etapas button, body.alto-contraste .btn, body.alto-contraste .btn-icone, body.alto-contraste .campo input,
+body.alto-contraste .campo select, body.alto-contraste .campo textarea, body.alto-contraste .interruptor, body.alto-contraste .chip-filtro,
+body.alto-contraste .paginacao select, body.alto-contraste .paginacao input, body.alto-contraste .tabela-agrupada thead tr.grupos th { background: #000 !important; color: #fff !important; border-color: #fff !important; }
+body.alto-contraste a, body.alto-contraste .btn.link { color: var(--gyn-yellow) !important; }
+body.alto-contraste .btn.primario, body.alto-contraste .etapas button[aria-selected="true"], body.alto-contraste .btn-icone[aria-pressed="true"],
+body.alto-contraste .tela-login .abas-login button[aria-selected="true"] { background: var(--gyn-yellow) !important; color: #000 !important; border-color: var(--gyn-yellow) !important; }
+body.alto-contraste .selo, body.alto-contraste .chip-perfil, body.alto-contraste .nav .restrito { background: #000 !important; color: #fff !important; border: 1px solid #fff !important; }
+body.alto-contraste .nav a[aria-current="page"] { border-bottom-color: var(--gyn-yellow); }
+body.alto-contraste .logo-colorida { display: none !important; }
+body.alto-contraste .logo-negativa-ac { display: block !important; }
+body.alto-contraste tbody tr.clicavel:hover td { background: #222; }
+body.alto-contraste .kpi { background: #000; border: 2px solid #fff; }
+.logo-negativa-ac { display: none !important; }
+body.alto-contraste .faixa-offline { background: #000; color: #FFF200; border-bottom: 1px solid #fff; }
+body.alto-contraste .toast { background: #000; color: #fff; border: 2px solid #fff; }
+
+/* ----- impressão ----- */
+@media print {
+  .topo, .nav, .rodape, .btn-topo, #avisos, .barra-acoes, .faixa-offline, .pular, .paginacao, .filtros-ativos, .carga { display: none !important; }
+  body { background: #fff; } .cartao { box-shadow: none; break-inside: avoid; } main { padding: 0; }
+}
+</style>
