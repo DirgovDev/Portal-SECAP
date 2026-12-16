@@ -17,10 +17,18 @@ Uma única base de código atende às duas versões. Os arquivos de `src/nucleo`
 ## 0. Situação da implantação (16/12/2026)
 
 - **Projeto**: "Monitoramento da Rede de Captação", da conta dirgov.goiania@gmail.com (ID `1N06iSNwscZgEDGdnxu0T0QdjZ72ZJp8J2hxQNbhkZmkW2mR-54dfTsvV`).
-- **App da Web**: versão 3 da implantação (v2.1.2, 16/12/2026), executando como dirgov, com acesso de qualquer pessoa. Endereço:
+- **App da Web**: versão 4 da implantação (v2.2.0, 16/12/2026), executando como dirgov, com acesso de qualquer pessoa. Endereço:
   `https://script.google.com/macros/s/AKfycbx-3tSakfI9XE6WhyDsNO6cCtrI7Bidmetf7FPIvSi-R54OHOWupwF0GT_lOzOBRi3LNA/exec`
 - **Base de dados**: planilha `https://docs.google.com/spreadsheets/d/17pPIH1i-ElIeD459dl4d_fQ20WLinLIq4cbK7hJwOW8/edit`, da conta dirgov.
-- **Administrador inicial**: secap.goiania@gmail.com. A senha provisória está no registro de execução de `configurarSistema`; troque-a no primeiro acesso.
+- **Administrador inicial**: secap.goiania@gmail.com. Entre com a conta Google ou defina a senha em "Esqueci minha senha" (código enviado ao e-mail). A senha provisória criada na v2.1.1 só vale para uma última entrada: em seguida o sistema exige uma senha nova.
+- **Login Google (v2.2.0)**: projeto "Login Google · Rede de Captação" na conta dirgov (ID `1FA0H_D9ijIu993VMnE5XjMlX7dI6wbexOocFgEQV6kMRq5IXQKqslWyq`; código em `ferramentas/login-google`). Endereço:
+  `https://script.google.com/macros/s/AKfycbxlv9XeP1Uc72H4xVzVY8dZI6qPsOUiMU_hyLRxusjkudKg_sYP6nB60gdSUkr9gGTT/exec`. Publicado como app da Web com "Executar como: usuário que acessa" e "Quem pode acessar: qualquer pessoa com Conta do Google".
+  - Propriedades do script do Login Google: `SEGREDO_LOGIN_GOOGLE`, `URL_SISTEMA` (o /exec do sistema) e `URL_LOGIN` (o /exec do próprio Login Google) e `URL_PORTAL` (`https://portal-secap.vercel.app/rede-captacao/`) — configuradas em 16/12/2026.
+- **Link recomendado (v2.2.1)**: `https://portal-secap.vercel.app/rede-captacao/` (Portal SECAP, pull request #5 publicado em 16/12/2026). Abre o sistema sem os cookies das contas Google e por isso funciona com várias contas conectadas (Chrome/Edge).
+  - Propriedades do script do sistema: `SEGREDO_LOGIN_GOOGLE` (o **mesmo** valor) e `URL_LOGIN_GOOGLE` (o /exec do Login Google). Sem essas propriedades, o botão "Entrar com Google" não aparece.
+  - Para trocar a chave compartilhada, gere 64 caracteres aleatórios e atualize os dois projetos ao mesmo tempo.
+- **Chave das senhas**: `PIMENTA_SENHAS`, criada automaticamente nas propriedades do script do sistema. **Não apague nem altere**: sem ela, nenhuma senha confere, e todos precisariam usar "Esqueci minha senha" ou entrar com Google.
+- **E-mails**: recuperação de senha e convites saem da conta dirgov (MailApp; cota de cerca de 100 e-mails por dia em contas gmail). Depois de atualizar o código, rode `configurarSistema` uma vez no editor para autorizar o envio de e-mails.
 - **Atenção**: num navegador conectado à conta dona do projeto (dirgov) junto com outras contas, o Google redireciona o endereço para `/macros/u/N/...` e mostra "Página não encontrada". É uma limitação conhecida do Google. Para testar como usuário, use uma janela anônima ou outro navegador.
 
 ## 1. Atualizar o projeto Apps Script (v1.0.0 ou v2.0.0 → v2.1.0)

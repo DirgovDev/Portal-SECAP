@@ -56,6 +56,13 @@ var PLAT = (function () {
     },
     /** Configuração não secreta guardada nas propriedades do script (ex.: endereço do login com Google). */
     propriedade: function (nome) { return PropertiesService.getScriptProperties().getProperty(nome) || ''; },
+    /** GET de um JSON (usado só para conferir o ID token do Google em oauth2.googleapis.com/tokeninfo). */
+    buscarJson: function (url) {
+      var r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, followRedirects: false });
+      var json = null;
+      try { json = JSON.parse(r.getContentText()); } catch (e) { json = null; }
+      return { status: r.getResponseCode(), json: json };
+    },
     emailSimulado: false,
     /** Envia e-mail pela conta que executa o app (cota diária do Google). */
     enviarEmail: function (para, assunto, texto, html) {
