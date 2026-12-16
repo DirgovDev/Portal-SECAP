@@ -141,8 +141,15 @@ var TABELAS_ = {
     ['IGCR', 'IGCR', 'n'], ['registradoEm', 'Registrado em', 't'], ['registradoPor', 'Registrado por', 't'], ['memoria', 'Memória de cálculo', 't']] }
 };
 var ABA_BASE_ = 'Base de Dados';
-var COLUNAS_SISTEMA_ = [['id', COLUNA_ID], ['situacao', 'Situação do registro'], ['criadoEm', 'Criado em'], ['criadoPor', 'Criado por'],
-  ['atualizadoEm', 'Atualizado em'], ['atualizadoPor', 'Atualizado por']];
+/*
+ * Colunas de controle da aba "Base de Dados". v2.3.1: montadas sob demanda. O Apps Script carrega os arquivos na ordem
+ * em que aparecem no projeto; se este arquivo vier antes do 00_Config.gs, COLUNA_ID ainda não existe no carregamento
+ * e o cabeçalho "ID do registro" ficava vazio (registros gravados sem ID e invisíveis no sistema).
+ */
+function colunasSistema_() {
+  return [['id', COLUNA_ID], ['situacao', 'Situação do registro'], ['criadoEm', 'Criado em'], ['criadoPor', 'Criado por'],
+    ['atualizadoEm', 'Atualizado em'], ['atualizadoPor', 'Atualizado por']];
+}
 
 var REPO = (function () {
   var memo = {};   // leituras da execução atual
@@ -200,7 +207,7 @@ var REPO = (function () {
     var cab = ultCol ? sh.getRange(1, 1, 1, ultCol).getValues()[0].map(String) : [];
     var campos = lerGenerica('Campos');
     var m = {};
-    COLUNAS_SISTEMA_.forEach(function (s) { var i = cab.indexOf(s[1]); if (i !== -1) m[s[0]] = i; });
+    colunasSistema_().forEach(function (s) { var i = cab.indexOf(s[1]); if (i !== -1) m[s[0]] = i; });
     var porCampo = {};
     campos.forEach(function (c) { var i = cab.indexOf(c.rotulo); if (i !== -1) porCampo[c.chave] = i; });
     return { sistema: m, campos: porCampo, largura: cab.length };
@@ -211,7 +218,7 @@ var REPO = (function () {
     var dados = ultima > 1 ? sh.getRange(2, 1, ultima - 1, mapa.largura).getValues() : [];
     memo.Registros = dados.filter(function (l) { return l[mapa.sistema.id]; }).map(function (l, i) {
       var r = { _linha: i + 2, valores: {} };
-      COLUNAS_SISTEMA_.forEach(function (s) { r[s[0]] = String(l[mapa.sistema[s[0]]] || ''); });
+      colunasSistema_().forEach(function (s) { r[s[0]] = String(l[mapa.sistema[s[0]]] || ''); });
       Object.keys(mapa.campos).forEach(function (k) { r.valores[k] = valorParaGravar_(l[mapa.campos[k]]); });
       return r;
     });
@@ -220,7 +227,7 @@ var REPO = (function () {
   }
   function linhaBase(r, mapa) {
     var linha = new Array(mapa.largura).fill('');
-    COLUNAS_SISTEMA_.forEach(function (s) { linha[mapa.sistema[s[0]]] = String(r[s[0]] || ''); });
+    colunasSistema_().forEach(function (s) { linha[mapa.sistema[s[0]]] = String(r[s[0]] || ''); });
     Object.keys(mapa.campos).forEach(function (k) { linha[mapa.campos[k]] = texto_(r.valores[k]); });
     return linha;
   }
@@ -302,7 +309,7 @@ var REPO = (function () {
     prepararColunasRegistros: function () {
       delete memo.Campos;
       var sh = aba(ABA_BASE_);
-      var cab = COLUNAS_SISTEMA_.map(function (s) { return s[1]; })
+      var cab = colunasSistema_().map(function (s) { return s[1]; })
         .concat(lerGenerica('Campos').sort(function (a, b) { return a.ordem - b.ordem; }).map(function (c) { return c.rotulo; }));
       sh.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight('bold');
       sh.getRange(1, 1, sh.getMaxRows(), cab.length).setNumberFormat('@');
@@ -411,4 +418,45 @@ function configurarSistema() {
   PLAT.segredo('PIMENTA_SENHAS', true); // chave secreta das senhas (propriedades do script)
   Logger.log('Cota de e-mails restante hoje: ' + MailApp.getRemainingDailyQuota() + ' (recuperação de senha e convites).');
   Logger.log('Planilha de dados: ' + ss.getUrl());
+}
+
+/**
+ * v2.3.1 — reparo da aba "Base de Dados" gravada sem a coluna "ID do registro" (cabeçalho vazio na coluna A).
+ * Escreve o cabeçalho e devolve a cada linha sem ID o identificador usado na carga inicial (lido da Auditoria,
+ * na mesma ordem das linhas), para manter o histórico ligado ao registro. Linhas sem correspondência ganham ID novo.
+ * Não altera nenhum outro dado. Pode ser executada mais de uma vez (só age onde falta ID).
+ */
+function repararIdsRegistros() {
+  exigirEditor_();
+  REPO.limparMemo();
+  var sh = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty(PROP_PLANILHA_)).getSheetByName(ABA_BASE_);
+  var ultLinha = sh.getLastRow(), ultCol = sh.getLastColumn();
+  if (ultLinha < 1) { Logger.log('Aba vazia.'); return; }
+  var cab = sh.getRange(1, 1, 1, ultCol).getValues()[0].map(String);
+  var colId = cab.indexOf(COLUNA_ID);
+  if (colId === -1) {
+    if (cab[0] !== '') throw new Error('A coluna A não está vazia (' + cab[0] + '); reparo interrompido para não sobrescrever dados.');
+    sh.getRange(1, 1).setValue(COLUNA_ID).setFontWeight('bold');
+    colId = 0;
+    Logger.log('Cabeçalho "' + COLUNA_ID + '" gravado na coluna A.');
+  }
+  if (ultLinha < 2) return;
+  var ids = sh.getRange(2, colId + 1, ultLinha - 1, 1).getValues().map(function (l) { return String(l[0] || ''); });
+  var usados = {};
+  ids.forEach(function (x) { if (x) usados[x] = true; });
+  var daCarga = REPO.ler('Auditoria').filter(function (a) { return a.acao === 'CARGA_INICIAL' && a.entidade === 'Registro'; })
+    .map(function (a) { return a.entidadeId; }).filter(function (x) { return x && !usados[x]; });
+  var semId = ids.filter(function (x) { return !x; }).length;
+  var usarCarga = daCarga.length === semId;
+  var k = 0, novos = 0;
+  var saida = ids.map(function (x) {
+    if (x) return [x];
+    var id = usarCarga ? daCarga[k++] : Utilities.getUuid();
+    if (!usarCarga) novos++;
+    return [id];
+  });
+  sh.getRange(2, colId + 1, saida.length, 1).setNumberFormat('@').setValues(saida);
+  REPO.limparMemo();
+  Logger.log('Linhas sem ID: ' + semId + '. ' + (usarCarga ? 'IDs da carga inicial restaurados (histórico preservado).' : novos + ' IDs novos gerados.'));
+  Logger.log('Registros visíveis no sistema agora: ' + REPO.ler('Registros').length + '.');
 }
