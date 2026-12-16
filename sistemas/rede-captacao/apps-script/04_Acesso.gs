@@ -454,8 +454,34 @@ function verificarConfirmacaoGoogle_(texto) {
  * dados: { confirmacao, nome?, matricula?, lotacao? }. Conta já cadastrada → sessão. Conta nova → pede nome e lotação
  * ({ cadastro: true }) e depois cria o cadastro (Ativo se o e-mail/domínio estiver na lista de acesso permitido).
  */
+/**
+ * v2.2.1: "Entrar com Google" pela página de entrada (Google Identity Services). A página recebe do Google um
+ * ID token (JWT) emitido para o cliente OAuth do sistema (GOOGLE_CLIENT_ID) e o repassa ao sistema. O token é
+ * conferido no próprio Google (tokeninfo): emissor, destinatário (aud), validade e e-mail verificado. Uso único.
+ * Este caminho não depende da conta Google padrão do navegador (resolve o erro 404 com várias contas conectadas).
+ */
+function verificarIdTokenGoogle_(token) {
+  var cliente = PLAT.propriedade('GOOGLE_CLIENT_ID');
+  if (!cliente) throw erroUsuario_('A entrada com conta Google não está configurada neste sistema.');
+  token = String(token || '');
+  var invalida = 'Não foi possível confirmar a conta Google. Clique em "Entrar com Google" de novo.';
+  if (!/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token) || token.length > 4096) throw erroUsuario_(invalida);
+  var marca = 'id' + PLAT.sha256Hex(token).slice(0, 40);
+  if (PLAT.cacheGet('GOOGLE_USADO_' + marca)) throw erroUsuario_('Esta confirmação da conta Google já foi usada. Clique em "Entrar com Google" de novo.');
+  var r = PLAT.buscarJson('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token));
+  var t = r && r.json;
+  if (!r || r.status !== 200 || !t) throw erroUsuario_(invalida);
+  if (t.aud !== cliente) throw erroUsuario_(invalida);
+  if (['accounts.google.com', 'https://accounts.google.com'].indexOf(t.iss) === -1) throw erroUsuario_(invalida);
+  if (!(Number(t.exp) * 1000 > Date.now())) throw erroUsuario_('A confirmação da conta Google expirou. Clique em "Entrar com Google" de novo.');
+  if (!(t.email_verified === true || t.email_verified === 'true')) throw erroUsuario_('O e-mail desta conta Google não está verificado.');
+  var email = normEmail_(t.email);
+  if (!emailValido_(email)) throw erroUsuario_(invalida);
+  return { email: email, nonce: marca };
+}
+
 function contaEntrarGoogle_(dados) {
-  var g = verificarConfirmacaoGoogle_(dados.confirmacao);
+  var g = dados.idToken ? verificarIdTokenGoogle_(dados.idToken) : verificarConfirmacaoGoogle_(dados.confirmacao);
   var email = g.email;
   var u = buscarUsuario_(email);
   if (!u && !ehAdmin_(email)) {
@@ -478,7 +504,7 @@ function contaEntrarGoogle_(dados) {
 
 /** Configuração pública da tela de entrada. */
 function contaConfigEntrada_() {
-  return { google: PLAT.propriedade('URL_LOGIN_GOOGLE'), emailSimulado: !!PLAT.emailSimulado,
+  return { google: PLAT.propriedade('URL_LOGIN_GOOGLE'), googleCliente: PLAT.propriedade('GOOGLE_CLIENT_ID'), emailSimulado: !!PLAT.emailSimulado,
     pbkdf2: { iteracoes: APP.PBKDF2_ITERACOES, prefixo: APP.PREFIXO_SAL }, senhaMin: APP.SENHA_MIN };
 }
 

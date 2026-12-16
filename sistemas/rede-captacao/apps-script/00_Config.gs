@@ -9,7 +9,7 @@
 
 var APP = Object.freeze({
   NOME: 'Sistema de Monitoramento da Rede de Captação',
-  VERSAO: '2.2.0',
+  VERSAO: '2.3.0',
   // Conta proprietária: sempre administradora (mesma regra do sistema de Modernização).
   EMAIL_PROPRIETARIO: 'secap.goiania@gmail.com',
   SESSAO_TTL_SEG: 21600,          // 6 horas sem uso encerram a sessão

@@ -1,6 +1,6 @@
 <style>
 /* =============================================================================
- * Sistema de Monitoramento da Rede de Captação · Estilo.html · v2.2.0
+ * Sistema de Monitoramento da Rede de Captação · Estilo.html · v2.3.0
  * Design System Visual da Prefeitura de Goiânia — GYN UI v1.1 (23/10/2026): cores oficiais do manual de
  * marca, tokens --gyn-*, Poppins funcional (incorporada em Ativos.html) com escala 40/36/20/16/14,
  * container de 1.200 px, grid de 12 colunas, escala de 4 px, raio de 10 px, alvos de 44 px,
@@ -406,8 +406,6 @@ body.com-toast .btn-topo { bottom: 96px; }
 .btn.google { background: #fff; color: var(--gyn-navy); border-color: var(--gyn-navy); justify-content: center; gap: var(--s2); text-decoration: none; }
 .btn.google .g { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--gyn-navy); color: #fff; font-weight: 700; font-size: .85rem; }
 .btn.google:hover { background: var(--gyn-navy-tint); }
-body.alto-contraste .tela-login .link-texto { color: var(--gyn-yellow) !important; }
-body.alto-contraste .btn.google { background: #000 !important; color: var(--gyn-yellow) !important; border-color: var(--gyn-yellow) !important; }
 .tela-login .abas-login { display: flex; gap: var(--s1); background: var(--gyn-surface); padding: 5px; border-radius: var(--r-pill); }
 .tela-login .abas-login button { flex: 1; border: 0; border-radius: var(--r-pill); background: transparent; padding: 10px; font-weight: 700; cursor: pointer; color: var(--gyn-ink); min-height: var(--gyn-target-min); }
 .tela-login .abas-login button[aria-selected="true"] { background: var(--gyn-orange); color: var(--gyn-navy); box-shadow: var(--shadow-1); }
@@ -431,28 +429,47 @@ body.alto-contraste .btn.google { background: #000 !important; color: var(--gyn-
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; animation-duration: 0s !important; animation-iteration-count: 1 !important; }
 }
 
-/* ----- alto contraste (DS: botão ◐ no cabeçalho) ----- */
-body.alto-contraste { --gyn-surface: #000; --gyn-canvas: #000; --gyn-ink: #fff; --gyn-ink-2: #f0f0f0; --gyn-control-border: #fff; --gyn-line: #fff; --gyn-white: #000;
-  --gyn-navy: #fff; --gyn-link: #FFF200; --gyn-info: #fff; --gyn-navy-tint: #000; --gyn-orange-tint: #000; --gyn-focus-color: #FFF200;
-  --gyn-success: #fff; --gyn-success-bg: #000; --gyn-warning-bg: #000; --gyn-warning-fg: #FFF200; --gyn-error-bg: #000; --gyn-error: #ff8a8a; --gyn-error-texto: #ff8a8a;
-  --gyn-action-bg: #FFF200; --gyn-action-fg: #000; background: #000; color: #fff; }
-body.alto-contraste .topo, body.alto-contraste .nav, body.alto-contraste .cartao, body.alto-contraste .modal, body.alto-contraste .rolagem,
-body.alto-contraste .paginacao, body.alto-contraste thead th, body.alto-contraste .barra-acoes, body.alto-contraste .tela-login .formulario,
-body.alto-contraste .etapas button, body.alto-contraste .btn, body.alto-contraste .btn-icone, body.alto-contraste .campo input,
-body.alto-contraste .campo select, body.alto-contraste .campo textarea, body.alto-contraste .interruptor, body.alto-contraste .chip-filtro,
-body.alto-contraste .paginacao select, body.alto-contraste .paginacao input, body.alto-contraste .tabela-agrupada thead tr.grupos th { background: #000 !important; color: #fff !important; border-color: #fff !important; }
-body.alto-contraste a, body.alto-contraste .btn.link { color: var(--gyn-yellow) !important; }
-body.alto-contraste .btn.primario, body.alto-contraste .etapas button[aria-selected="true"], body.alto-contraste .btn-icone[aria-pressed="true"],
-body.alto-contraste .tela-login .abas-login button[aria-selected="true"] { background: var(--gyn-yellow) !important; color: #000 !important; border-color: var(--gyn-yellow) !important; }
-body.alto-contraste .selo, body.alto-contraste .chip-perfil, body.alto-contraste .nav .restrito { background: #000 !important; color: #fff !important; border: 1px solid #fff !important; }
-body.alto-contraste .nav a[aria-current="page"] { border-bottom-color: var(--gyn-yellow); }
-body.alto-contraste .logo-colorida { display: none !important; }
-body.alto-contraste .logo-negativa-ac { display: block !important; }
-body.alto-contraste tbody tr.clicavel:hover td { background: #222; }
-body.alto-contraste .kpi { background: #000; border: 2px solid #fff; }
+/* ----- modo claro / modo escuro (botão sol/lua no cabeçalho; preferência lembrada; padrão = sistema operacional) -----
+   O escuro troca os tokens neutros por superfícies azul-petróleo escuras derivadas do azul oficial (#002F47) e usa
+   texto claro. Áreas institucionais (rodapé, apresentação, carregamento) ficam no azul oficial; a assinatura passa
+   para a versão negativa (DS p. 10). Contrastes de texto ≥ 4,5:1 conferidos pelo axe-core nas telas principais. */
+body.modo-escuro {
+  --gyn-surface: #0F1C23; --gyn-canvas: #0A151B; --gyn-white: #172A34; --gyn-ink: #E4ECEF; --gyn-ink-2: #B6C5CC;
+  --gyn-line: #2F4754; --gyn-control-border: #8DA2AC;
+  --gyn-navy: #A9D6EE; --gyn-link: #A9D6EE; --gyn-info: #A9D6EE; --gyn-navy-tint: #1F3A49; --gyn-orange-tint: #3B2A1F;
+  --gyn-focus-color: #FFF200;
+  --gyn-success: #8FD19E; --gyn-success-bg: #163323; --gyn-warning-bg: #3A3510; --gyn-warning-fg: #FFF2A6;
+  --gyn-error: #FF9C9C; --gyn-error-bg: #3A1C1C; --gyn-error-texto: #FFB8B8;
+  --gyn-action-bg: #A9D6EE; --gyn-action-fg: #06222F;
+  --shadow-1: 0 2px 8px rgba(0, 0, 0, .45); --shadow-2: 0 14px 40px rgba(0, 0, 0, .6);
+  color-scheme: dark; background: var(--gyn-surface); color: var(--gyn-ink); }
+body.modo-escuro .topo, body.modo-escuro .nav, body.modo-escuro .cartao, body.modo-escuro .modal, body.modo-escuro .rolagem,
+body.modo-escuro .paginacao, body.modo-escuro thead th, body.modo-escuro .barra-acoes, body.modo-escuro .tela-login .formulario,
+body.modo-escuro .etapas button, body.modo-escuro .btn, body.modo-escuro .btn-icone, body.modo-escuro .campo input,
+body.modo-escuro .campo select, body.modo-escuro .campo textarea, body.modo-escuro .interruptor, body.modo-escuro .chip-filtro,
+body.modo-escuro .paginacao select, body.modo-escuro .paginacao input, body.modo-escuro .btn.institucional, body.modo-escuro .btn.perigo,
+body.modo-escuro .btn.google, body.modo-escuro .toast.erro, body.modo-escuro .tela-login .abas-login { background-color: #172A34; color: var(--gyn-ink); }
+body.modo-escuro input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), body.modo-escuro select, body.modo-escuro textarea {
+  background-color: #172A34; color: var(--gyn-ink); border-color: var(--gyn-control-border); }
+body.modo-escuro ::placeholder { color: #93A7B0; opacity: 1; }
+body.modo-escuro .btn, body.modo-escuro .btn-icone, body.modo-escuro .etapas button, body.modo-escuro .btn.google { color: var(--gyn-navy); }
+body.modo-escuro .btn.perigo { color: var(--gyn-error); border-color: var(--gyn-error); }
+body.modo-escuro .toast.erro { color: var(--gyn-error-texto); }
+body.modo-escuro .rodape, body.modo-escuro .tela-login .apresentacao, body.modo-escuro .carga, body.modo-escuro .pular { background: #002F47; color: #fff; }
+body.modo-escuro .rodape h1, body.modo-escuro .rodape h2, body.modo-escuro .rodape strong, body.modo-escuro .tela-login .apresentacao h1 { color: #fff; }
+body.modo-escuro .kpi { background: #002F47; color: #fff; border: 1px solid #3E6377; }
+body.modo-escuro .toast { background: #002F47; color: #fff; border: 1px solid #4F7385; }
+body.modo-escuro .btn.primario, body.modo-escuro .etapas button[aria-selected="true"], body.modo-escuro .btn-icone[aria-pressed="true"] {
+  background: #A9D6EE; color: #06222F; border-color: #A9D6EE; }
+body.modo-escuro .btn.destaque, body.modo-escuro .tela-login .abas-login button[aria-selected="true"] { background: #F37021; color: #002F47; border-color: #F37021; }
+body.modo-escuro .btn.sucesso { background: #2E7D45; color: #fff; border-color: #2E7D45; }
+body.modo-escuro .btn.google .g { background: #A9D6EE; color: #06222F; }
+body.modo-escuro .faixa-offline { color: #002F47; }
+body.modo-escuro .faixa { background: linear-gradient(90deg, #FFF200 0 25%, #F37021 25% 50%, #194621 50% 75%, #002F47 75%); }   /* cores oficiais da faixa */
+body.modo-escuro tbody tr.clicavel:hover td { background: #1F3A49; }
+body.modo-escuro .logo-colorida { display: none !important; }
+body.modo-escuro .logo-negativa-ac { display: block !important; }
 .logo-negativa-ac { display: none !important; }
-body.alto-contraste .faixa-offline { background: #000; color: #FFF200; border-bottom: 1px solid #fff; }
-body.alto-contraste .toast { background: #000; color: #fff; border: 2px solid #fff; }
 
 /* ----- impressão ----- */
 @media print {

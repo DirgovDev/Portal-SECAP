@@ -1,6 +1,6 @@
 <script>
 /**
- * Sistema de Monitoramento da Rede de Captação · Scripts.html · v2.2.0
+ * Sistema de Monitoramento da Rede de Captação · Scripts.html · v2.3.0
  * Interface (HTML/CSS/JS puro). Toda regra de negócio fica no servidor (arquivos .gs);
  * a interface só exibe dados e envia pedidos por chamar(acao, dados).
  *  - No Apps Script: google.script.run.api(token, acao, dados).
@@ -10,7 +10,7 @@
  *          assinatura ≥ 340 px com proteção do "O", foco adaptativo, "Não informado", envio de arquivo com área de arraste
  *          e botão, folha inferior em telas estreitas) e análise do monitoramento restrita ao módulo ANALISE.
  * v2.0.0 — design system da Prefeitura de Goiânia (GYN UI), navegação por endereço (#rota) no padrão do
- * Sistema de Gestão de OKRs, área de Monitoramento em 4 etapas, alto contraste, "pular para o conteúdo",
+ * Sistema de Gestão de OKRs, área de Monitoramento em 4 etapas, modo claro/escuro, "pular para o conteúdo",
  * "voltar ao topo", filtros ativos removíveis, paginação, estados vazios, confirmações e notificações.
  */
 (function () {
@@ -369,7 +369,7 @@
 
   /**
    * Assinatura (arquivo de imagem, nunca recriada em HTML). Envolvida em .area-marca, que reserva a área de proteção
-   * (largura do "O" de GOIÂNIA). Fundo claro: versão colorida; fundo azul/escuro e alto contraste: versão negativa
+   * (largura do "O" de GOIÂNIA). Fundo claro: versão colorida; fundo azul e modo escuro: versão negativa
    * (brasão colorido com cerco branco e tipografia branca — DS p. 10). Abaixo de 426 px, onde 340 px + proteção não
    * cabem, usa a assinatura VERTICAL com 240 px (DS p. 9).
    */
@@ -392,26 +392,46 @@
     return h('span', { class: 'area-marca' }, imgMarca(window.ATIVOS.logoNegativa, window.ATIVOS.logoVerticalNegativa, 'negativa'));
   }
 
-  /* ----- alto contraste (DS: botão ◐, aria-pressed, preferência lembrada) ----- */
-  function aplicarContraste(ativo) {
-    document.body.classList.toggle('alto-contraste', ativo);
-    document.querySelectorAll('[data-contraste]').forEach((b) => b.setAttribute('aria-pressed', ativo ? 'true' : 'false'));
-    try { localStorage.setItem('rc_alto_contraste', ativo ? '1' : '0'); } catch (e) { /* ignora */ }
+  /* ----- modo claro / modo escuro (botão sol/lua, aria-pressed, preferência lembrada; sem escolha = sistema) ----- */
+  function temaEscuroAtivo() { return document.body.classList.contains('modo-escuro'); }
+  function aplicarTema(escuro, gravar) {
+    document.body.classList.toggle('modo-escuro', escuro);
+    document.querySelectorAll('[data-tema]').forEach((b) => {
+      b.setAttribute('aria-pressed', escuro ? 'true' : 'false');
+      b.title = escuro ? 'Mudar para o modo claro' : 'Mudar para o modo escuro';
+      limparEl(b).appendChild(iconeTema(escuro));
+      b.appendChild(h('span', { class: 'sr', text: 'Modo escuro' }));
+    });
+    if (gravar) { try { localStorage.setItem('rc_tema', escuro ? 'escuro' : 'claro'); } catch (e) { /* ignora */ } }
   }
-  /** Ícone ◐ desenhado em SVG (o caractere não existe na Poppins e varia entre sistemas). */
-  function iconeContraste() {
+  /** Preferência salva; sem ela, segue o sistema operacional. (A escolha "alto contraste" da v2.1 vira modo escuro.) */
+  function temaInicialEscuro() {
+    let t = '';
+    try { t = localStorage.getItem('rc_tema') || (localStorage.getItem('rc_alto_contraste') === '1' ? 'escuro' : ''); } catch (e) { t = ''; }
+    if (t) return t === 'escuro';
+    try { return !!(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches); } catch (e) { return false; }
+  }
+  /** Ícone em SVG: lua (no modo claro, para ir ao escuro) ou sol (no modo escuro, para voltar ao claro). */
+  function iconeTema(escuro) {
     const ns = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(ns, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('width', '22'); svg.setAttribute('height', '22'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('focusable', 'false');
-    const c = document.createElementNS(ns, 'circle'); c.setAttribute('cx', '12'); c.setAttribute('cy', '12'); c.setAttribute('r', '9'); c.setAttribute('fill', 'none'); c.setAttribute('stroke', 'currentColor'); c.setAttribute('stroke-width', '2');
-    const m = document.createElementNS(ns, 'path'); m.setAttribute('d', 'M12 3a9 9 0 0 1 0 18z'); m.setAttribute('fill', 'currentColor');
-    svg.appendChild(c); svg.appendChild(m);
+    const el = (tag, at) => { const e = document.createElementNS(ns, tag); Object.keys(at).forEach((k) => e.setAttribute(k, at[k])); svg.appendChild(e); return e; };
+    if (escuro) {
+      el('circle', { cx: '12', cy: '12', r: '4.5', fill: 'currentColor' });
+      [[12, 1.5, 12, 4.5], [12, 19.5, 12, 22.5], [1.5, 12, 4.5, 12], [19.5, 12, 22.5, 12], [4.6, 4.6, 6.7, 6.7], [17.3, 17.3, 19.4, 19.4], [4.6, 19.4, 6.7, 17.3], [17.3, 6.7, 19.4, 4.6]]
+        .forEach((l) => el('line', { x1: l[0], y1: l[1], x2: l[2], y2: l[3], stroke: 'currentColor', 'stroke-width': '2', 'stroke-linecap': 'round' }));
+    } else {
+      el('path', { d: 'M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z', fill: 'currentColor' });
+    }
     return svg;
   }
-  function botaoContraste() {
-    return h('button', { type: 'button', class: 'btn-icone', 'data-contraste': '', 'aria-pressed': document.body.classList.contains('alto-contraste') ? 'true' : 'false',
-      title: 'Alternar alto contraste', onclick: () => { const a = !document.body.classList.contains('alto-contraste'); aplicarContraste(a); aviso(a ? 'Alto contraste ativado.' : 'Alto contraste desativado.'); } },
-    iconeContraste(), h('span', { class: 'sr', text: 'Alto contraste' }));
+  function botaoTema() {
+    const escuro = temaEscuroAtivo();
+    return h('button', { type: 'button', class: 'btn-icone', 'data-tema': '', 'aria-pressed': escuro ? 'true' : 'false',
+      title: escuro ? 'Mudar para o modo claro' : 'Mudar para o modo escuro',
+      onclick: () => { const e = !temaEscuroAtivo(); aplicarTema(e, true); aviso(e ? 'Modo escuro ativado.' : 'Modo claro ativado.'); } },
+    iconeTema(escuro), h('span', { class: 'sr', text: 'Modo escuro' }));
   }
 
   /* ----- voltar ao topo: aparece após a primeira dobra ----- */
@@ -529,12 +549,21 @@
     }
     const link = (texto, fn) => h('button', { type: 'button', class: 'link-texto', text: texto, onclick: fn });
     const botaoGoogle = () => {
-      if (!Estado.config.google) return null;
+      // Aberto pela página de entrada (?origem=portal) com cliente OAuth configurado: a própria página mostra o
+      // "Fazer login com o Google" oficial (escolha de conta do Google; funciona com várias contas conectadas).
+      const pelaPagina = Estado.parametros.origem === 'portal' && Estado.config.googleCliente;
+      if (!pelaPagina && !Estado.config.google) return null;
       const r = Estado.parametros.origem === 'portal' ? 'portal' : 'sistema';
+      const conteudo = [h('span', { class: 'g', 'aria-hidden': 'true', text: 'G' }), 'Entrar com Google'];
+      const botao = pelaPagina
+        ? h('button', { type: 'button', class: 'btn google', onclick: () => {
+            try { window.top.postMessage({ rc: 'entrar-google' }, '*'); } catch (e) { /* página sem suporte */ }
+            aviso('Escolha a sua conta Google na janela que se abriu.', 'sucesso');
+          } }, conteudo)
+        : h('a', { class: 'btn google', href: Estado.config.google + '?r=' + r, target: '_top', rel: 'noopener' }, conteudo);
       return h('div', { class: 'pilha', style: 'margin-top:16px' },
         h('div', { class: 'ou', 'aria-hidden': 'true' }, h('span', { text: 'ou' })),
-        h('a', { class: 'btn google', href: Estado.config.google + '?r=' + r, target: '_top', rel: 'noopener' },
-          h('span', { class: 'g', 'aria-hidden': 'true', text: 'G' }), 'Entrar com Google'),
+        botao,
         h('p', { class: 'pequeno mudo', text: 'Use a conta Google do seu e-mail cadastrado. A sua senha do Google não passa por este sistema.' }));
     };
     function desenhar() {
@@ -642,7 +671,7 @@
         form.addEventListener('submit', (e) => {
           e.preventDefault();
           if (f.nome.value.trim().length < 3) { aviso('Informe o nome completo.', 'erro'); f.nome.focus(); return; }
-          ocupado(botao, chamarPublica('entrarGoogle', { confirmacao: extra.confirmacao, nome: f.nome.value, matricula: f.matricula.value, lotacao: f.lotacao.value }))
+          ocupado(botao, chamarPublica('entrarGoogle', Object.assign({}, extra.prova, { nome: f.nome.value, matricula: f.matricula.value, lotacao: f.lotacao.value })))
             .then((d) => { if (d.token) { Estado.token = d.token; gravarSessao(d.token); iniciarApp(true); } else renderEntrada(d.mensagem, 'entrar', null, 'sucesso'); })
             .catch((r) => renderEntrada(r.erro));
         });
@@ -678,7 +707,7 @@
           window.MODO_PROTOTIPO ? h('p', { class: 'pequeno', text: 'Versão offline (protótipo): os dados ficam neste navegador.' }) : null),
         h('main', { class: 'formulario', id: 'formulario-login', tabindex: '-1' },
           h('div', { class: 'caixa' },
-            h('div', { class: 'linha entre' }, h('h2', { text: 'Acesso ao sistema' }), botaoContraste()),
+            h('div', { class: 'linha entre' }, h('h2', { text: 'Acesso ao sistema' }), botaoTema()),
             mensagem ? h('div', { class: 'alerta ' + (tipo === 'sucesso' ? 'sucesso' : 'atencao'), role: 'status' }, h('span', { class: 'ic', 'aria-hidden': 'true', text: tipo === 'sucesso' ? '✓' : '!' }), h('div', { text: mensagem })) : null,
             abas, area)))));
   }
@@ -722,7 +751,7 @@
           h('span', { class: 'marca-texto' }, h('strong', { text: 'Monitoramento da Rede de Captação' }), h('small', { text: 'Prefeitura de Goiânia · SECAP' }))),
         h('div', { class: 'usuario', role: 'group', 'aria-label': 'Usuário e preferências' },
           h('div', { class: 'quem' }, h('strong', { text: u.nome }), h('span', { class: 'chip-perfil', text: ROTULO_PERFIL[u.perfil] || u.perfil })),
-          botaoContraste(),
+          botaoTema(),
           h('button', { type: 'button', class: 'btn-icone', text: u.temSenha === false ? 'Definir senha' : 'Minha senha', onclick: modalSenha }),
           h('button', { type: 'button', class: 'btn-icone', text: 'Sair', onclick: sair })))));
     if (window.MODO_PROTOTIPO) app.appendChild(h('div', { class: 'faixa-offline', text: 'Versão offline · os dados ficam somente neste navegador.' }));
@@ -2046,16 +2075,15 @@
    *  Início
    * ====================================================================== */
   function iniciar() {
-    let ac = false;
-    try { ac = localStorage.getItem('rc_alto_contraste') === '1'; } catch (e) { ac = false; }
-    if (ac) document.body.classList.add('alto-contraste');
+    aplicarTema(temaInicialEscuro(), false);
     window.addEventListener('error', (e) => { if (e && e.message && !/ResizeObserver/.test(e.message)) console.error('Erro na página:', e.message); });
     if (window.MODO_PROTOTIPO && window.inicializarPrototipo_) {
       try { window.inicializarPrototipo_(); } catch (e) { console.error(e); renderEntrada('Não foi possível preparar os dados do protótipo: ' + e.message); return; }
     }
     Promise.all([chamarPublica('configEntrada').catch(() => ({})), lerParametros()]).then(([cfg, par]) => {
       Estado.config = cfg || {}; Estado.parametros = par || {};
-      if (par && par.g) { entrarComConfirmacaoGoogle(par.g); return; }
+      if (par && par.gid) { entrarComGoogle({ idToken: par.gid }); return; }
+      if (par && par.g) { entrarComGoogle({ confirmacao: par.g }); return; }
       if (Estado.token) iniciarApp(false); else renderEntrada();
     });
   }
@@ -2073,18 +2101,21 @@
     });
   }
 
-  /** Volta do app "Login Google" com a confirmação assinada (?g=…): troca por uma sessão e limpa o endereço. */
-  function entrarComConfirmacaoGoogle(confirmacao) {
+  /**
+   * Volta da confirmação do Google: ?gid=<ID token> (página de entrada, Google Identity Services) ou ?g=<confirmação
+   * assinada> (app "Login Google"). Troca por uma sessão e limpa o endereço.
+   */
+  function entrarComGoogle(prova) {
     try { if (window.google && google.script && google.script.history) google.script.history.replace(null, Estado.parametros.origem === 'portal' ? { origem: 'portal' } : {}, ''); } catch (e) { /* ignora */ }
-    delete Estado.parametros.g;
+    delete Estado.parametros.g; delete Estado.parametros.gid;
     Carga.mostrar('Confirmando a conta Google…');
-    chamarPublica('entrarGoogle', { confirmacao }).then((d) => {
+    chamarPublica('entrarGoogle', prova).then((d) => {
       if (d.token) { Estado.token = d.token; gravarSessao(d.token); iniciarApp(true); }
-      else if (d.cadastro) renderEntrada(null, 'google', { email: d.email, confirmacao });
+      else if (d.cadastro) renderEntrada(null, 'google', { email: d.email, prova });
       else renderEntrada(d.mensagem, 'entrar', null, 'sucesso');
     }).catch((r) => renderEntrada(r.erro));
   }
-  window.RedeCaptacaoUI = { versao: '2.2.0' };
+  window.RedeCaptacaoUI = { versao: '2.3.0' };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();
 </script>
